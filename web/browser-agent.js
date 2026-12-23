@@ -105,6 +105,11 @@
       document.body.appendChild(bar);
       bar.querySelector('#qlBrowserAgentStop')?.addEventListener('click', () => {
         stop();
+        try {
+          if (typeof window !== 'undefined' && typeof window.dispatchEvent === 'function' && typeof CustomEvent === 'function') {
+            window.dispatchEvent(new CustomEvent('pdl:browser-stop'));
+          }
+        } catch { /* ignore */ }
       });
       runtime.barEl = bar;
     }
@@ -305,6 +310,280 @@
     runtime.approvalProvider = approvalProvider;
   }
 
+  /* ---------------- provider-agnostic tools ---------------- */
+
+  const TOOL_DEFINITIONS = [
+    {
+      name: 'navigate',
+      description: 'Open an http(s) URL in the isolated agent browser. The user must approve every navigation.',
+      parameters: {
+        type: 'object',
+        properties: { url: { type: 'string', description: 'Absolute http:// or https:// URL to open.' } },
+        required: ['url'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'screenshot',
+      description: 'Capture a PNG screenshot of the current agent browser page (returns an image payload or an explicit image-unavailable fallback).',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
+    },
+    {
+      name: 'click',
+      description: 'Click the first element matching a CSS selector in the current agent browser page.',
+      parameters: {
+        type: 'object',
+        properties: { selector: { type: 'string', description: 'CSS selector for the element to click.' } },
+        required: ['selector'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'type',
+      description: 'Set the value of the first element matching a CSS selector and dispatch input/change events.',
+      parameters: {
+        type: 'object',
+        properties: {
+          selector: { type: 'string', description: 'CSS selector for the input/textarea element.' },
+          text: { type: 'string', description: 'Text to enter.' }
+        },
+        required: ['selector', 'text'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'readText',
+      description: 'Read visible text from the current agent browser page (optionally limited to a CSS selector).',
+      parameters: {
+        type: 'object',
+        properties: { selector: { type: 'string', description: 'Optional CSS selector; defaults to the page body.' } },
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'waitFor',
+      description: 'Wait until an element matching a CSS selector appears in the current agent browser page.',
+      parameters: {
+        type: 'object',
+        properties: {
+          selector: { type: 'string', description: 'CSS selector to wait for.' },
+          timeoutMs: { type: 'number', description: 'Timeout in milliseconds (default 5000, maximum 30000).' }
+        },
+        required: ['selector'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'back',
+      description: 'Navigate back in the agent browser history.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
+    },
+    {
+      name: 'close',
+      description: 'Close the agent browser session and clear the controlled WebView.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
+    }
+  ];
+
+  function toolDefinitions() {
+    return TOOL_DEFINITIONS.map((tool) => JSON.parse(JSON.stringify(tool)));
+  }
+
+  class ToolArgumentError extends Error {}
+
+  function normalizeToolArgs(rawArgs) {
+    if (rawArgs == null) return {};
+    if (typeof rawArgs === 'string') {
+      if (!rawArgs.trim()) return {};
+      try {
+        const parsed = JSON.parse(rawArgs);
+        if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+          throw new ToolArgumentError('Tool arguments must be a JSON object');
+        }
+        return parsed;
+      } catch (err) {
+        if (err instanceof ToolArgumentError) throw err;
+        throw new ToolArgumentError(`Malformed tool arguments JSON: ${err.message}`);
+      }
+    }
+    if (typeof rawArgs !== 'object' || Array.isArray(rawArgs)) {
+      throw new ToolArgumentError('Tool arguments must be an object');
+    }
+    return rawArgs;
+  }
+
+  function requireStringArg(args, key, { allowEmpty = false } = {}) {
+    const value = args[key];
+    if (typeof value !== 'string') throw new ToolArgumentError(`${key} must be a string`);
+    if (!allowEmpty && !value.trim()) throw new ToolArgumentError(`${key} cannot be empty`);
+    return allowEmpty ? value : value.trim();
+  }
+
+  function validateToolArgs(name, args) {
+    switch (name) {
+      case 'navigate':
+        return { url: requireStringArg(args, 'url') };
+      case 'click':
+        return { selector: requireStringArg(args, 'selector') };
+      case 'type':
+        return { selector: requireStringArg(args, 'selector'), text: requireStringArg(args, 'text', { allowEmpty: true }) };
+      case 'readText':
+        if (args.selector != null && typeof args.selector !== 'string') {
+          throw new ToolArgumentError('selector must be a string when provided');
+        }
+        return { selector: args.selector ? args.selector.trim() : '' };
+      case 'waitFor': {
+        const selector = requireStringArg(args, 'selector');
+        let timeoutMs = 5000;
+        if (args.timeoutMs != null) {
+          const n = Number(args.timeoutMs);
+          if (!Number.isFinite(n) || n <= 0) throw new ToolArgumentError('timeoutMs must be a positive number');
+          timeoutMs = Math.min(30000, Math.max(100, Math.round(n)));
+        }
+        return { selector, timeoutMs };
+      }
+      case 'screenshot':
+      case 'back':
+      case 'close':
+        return {};
+      default:
+        throw new ToolArgumentError(`Unknown browser tool: ${name}`);
+    }
+  }
+
+  function imageFromScreenshot(res) {
+    const base64 = res && typeof res.base64 === 'string' ? res.base64 : '';
+    const mimeType = res && typeof res.mimeType === 'string' ? res.mimeType : '';
+    if (!base64 || !/^image\//i.test(mimeType)) return null;
+    const dataUrl = `data:${mimeType};base64,${base64}`;
+    return {
+      mimeType,
+      base64,
+      dataUrl,
+      width: res.width || null,
+      height: res.height || null,
+      gemini: { inlineData: { mimeType, data: base64 } },
+      openai: { type: 'image_url', image_url: { url: dataUrl } }
+    };
+  }
+
+  function normalizeScreenshotResult(res, { providerId = '' } = {}) {
+    if (res && res.ok === false) {
+      return { ok: false, error: res.error || 'Screenshot failed' };
+    }
+    const image = imageFromScreenshot(res);
+    if (!image) {
+      const reason = (res && (res.note || res.noteText || res.text)) || 'Browser driver returned no image data';
+      return {
+        ok: true,
+        type: 'text',
+        imageUnavailable: true,
+        text: `Image unavailable: ${reason}`,
+        note: String(reason)
+      };
+    }
+    const result = {
+      ok: true,
+      type: 'image',
+      imageUnavailable: false,
+      mimeType: image.mimeType,
+      base64: image.base64,
+      dataUrl: image.dataUrl,
+      width: image.width,
+      height: image.height,
+      // Provider-shaped payloads, ready to embed in Gemini/OpenAI/Ollama requests.
+      providerPayload: {
+        gemini: image.gemini,
+        openai: image.openai,
+        ollama: { images: [image.base64] }
+      },
+      inlineData: image.gemini.inlineData,
+      image_url: image.openai.image_url
+    };
+    if (providerId === 'gemini') result.payload = image.gemini;
+    else if (providerId === 'ollama') result.payload = { images: [image.base64] };
+    else if (providerId) result.payload = image.openai;
+    return result;
+  }
+
+  function toSerializableResult(raw) {
+    if (!raw || typeof raw !== 'object') return { ok: true };
+    try {
+      const out = JSON.parse(JSON.stringify(raw));
+      if (out && typeof out === 'object' && typeof out.ok === 'undefined') out.ok = true;
+      return out;
+    } catch {
+      return { ok: true, note: 'Tool returned a non-serializable value' };
+    }
+  }
+
+  async function executeTool(name, rawArgs = {}, options = {}) {
+    const toolName = String(name || '').trim();
+    if (!toolName) return { ok: false, error: 'Tool name is required' };
+    if (!TOOL_DEFINITIONS.some((tool) => tool.name === toolName)) {
+      return { ok: false, error: `Unknown browser tool: ${toolName}` };
+    }
+
+    let args;
+    try {
+      args = validateToolArgs(toolName, normalizeToolArgs(rawArgs));
+    } catch (err) {
+      return { ok: false, error: err && err.message ? err.message : 'Invalid tool arguments' };
+    }
+
+    const providerId = options && typeof options.providerId === 'string' ? options.providerId : '';
+    const agentName = options && options.agentName ? String(options.agentName) : 'Quantum Agent';
+
+    try {
+      if (toolName === 'close') {
+        await close();
+        return { ok: true, closed: true };
+      }
+
+      // startSession() must run before the first tool call of any session.
+      if (!runtime.active) {
+        await startSession({
+          agentName,
+          reason: `AI requested browser tool: ${toolName}`
+        });
+      }
+
+      let raw;
+      switch (toolName) {
+        case 'navigate':
+          raw = await navigate(args.url);
+          break;
+        case 'screenshot':
+          raw = await screenshot();
+          return normalizeScreenshotResult(raw, { providerId });
+        case 'click':
+          raw = await click(args.selector);
+          break;
+        case 'type':
+          raw = await type(args.selector, args.text);
+          break;
+        case 'readText':
+          raw = await readText(args.selector || '');
+          break;
+        case 'waitFor':
+          raw = await waitFor(args.selector, { timeoutMs: args.timeoutMs });
+          break;
+        case 'back':
+          raw = await back();
+          break;
+        default:
+          return { ok: false, error: `Unknown browser tool: ${toolName}` };
+      }
+      return toSerializableResult(raw);
+    } catch (err) {
+      const message = err && err.message ? err.message : String(err);
+      if (/declined by user|denied by user|cancelled by user/i.test(message)) {
+        return { ok: false, error: 'denied by user' };
+      }
+      return { ok: false, error: message };
+    }
+  }
+
   window.PDLBrowserAgent = {
     validateBrowserUrl,
     startSession,
@@ -318,6 +597,8 @@
     close,
     stop,
     configureTestHooks,
+    toolDefinitions,
+    executeTool,
     state: () => ({
       active: runtime.active,
       stopped: runtime.stopped,

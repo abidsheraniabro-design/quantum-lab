@@ -1,5 +1,22 @@
 # Release notes
 
+## [1.5.6] — 2026-12-23 (branch; not merged to main until phone-tested)
+
+### Added
+- Browser-agent tool calling in AI chat and the agent team: `web/browser-agent.js` exposes `toolDefinitions()` and `executeTool()`; `web/providers.js` preserves structured tool messages, forwards tool schemas for Gemini and OpenAI-compatible providers, parses non-streaming and streaming tool calls, supports Ollama best-effort, and returns `{ text, toolCalls }` from `complete()` / `streamComplete()`. CLI harness providers return empty `toolCalls`.
+- `web/chat.js` runs a bounded 6-round agentic loop, renders tool calls/results/approval state, advertises browser tools in the system prompt, preserves the no-provider toast + model-picker flow, and stops both generation and the active browser session on Stop. `web/agents.js` runs the equivalent bounded loop per agent without breaking `file:` fenced-block proposals.
+- Screenshot tool results include Gemini `inlineData`, OpenAI `image_url`, and Ollama `images` payload forms when image data is returned; text-only drivers return an explicit `Image unavailable:` result with `imageUnavailable: true`.
+- Added `tests/browser-tools.test.mjs` with mocked provider/fake-driver coverage for the loop, approval and denial paths, screenshot payload/fallback, 6-round cap, malformed arguments, empty toolCalls for unsupported providers, streaming fragments, and agents.js file blocks.
+
+### Security / Safety
+- Every model browser call uses the existing session approval, per-URL navigate approval, and dangerous-scheme blocks before the driver/WebView loads a URL. Denied approval is returned to the model as `{ error: "denied by user" }`. Stop ends the session and clears the native WebView.
+
+### Not verified
+- Real Android device end-to-end LLM browser turns (native AlertDialogs, WebView loadUrl, Stop clear, live screenshot image round-trip) and live provider tool-calling behavior (including Ollama best-effort) remain unverified. CI runs mocked JS/static tests and Android Java compilation only.
+
+### Fixed
+- Updated Gemini model catalogs, OpenAI-compatible Gemini, Gemini CLI, routing defaults, and `opencode.json` to current IDs (`gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`) and removed deprecated 2.x IDs.
+
 ## [1.5.5] — 2026-12-23 (branch; not tagged or released yet)
 
 ### Added

@@ -414,9 +414,20 @@
           </div>`;
       }).join('');
 
+      const toolsHtml = (m.toolEvents || []).map((ev) => `
+        <div class="ai-tool" data-tool-status="${esc(ev.status || 'done')}">
+          <div class="ai-tool-head">
+            <span class="ai-tool-name">${esc(ev.name || 'tool')}</span>
+            <span class="ai-tool-status">${esc(ev.error || (ev.approval ? `${ev.status || ''} · ${ev.approval}` : (ev.status || 'done')))}</span>
+          </div>
+          ${ev.resultSummary ? `<div class="ai-tool-result">${esc(String(ev.resultSummary).slice(0, 200))}</div>` : ''}
+        </div>`).join('');
+      const toolsHtmlWrapped = toolsHtml ? `<div class="ai-tools">${toolsHtml}</div>` : '';
+
       return `
         <div class="msg agent">
           <span class="msg-author">${esc(m.author)} · ${esc(m.provider || '')}/${esc(m.model || '')}</span>
+          ${toolsHtmlWrapped}
           ${cleanBody ? `<div style="white-space:pre-wrap">${cleanBody}</div>` : ''}
           ${proposalsHtml}
         </div>`;

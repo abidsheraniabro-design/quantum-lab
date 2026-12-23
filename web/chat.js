@@ -364,6 +364,46 @@
       </div>`;
   }
 
+  function summarizeToolResult(result) {
+    if (!result || typeof result !== 'object') return String(result == null ? '' : result).slice(0, 240);
+    if (result.type === 'image' && result.base64) {
+      return `image ${result.mimeType || 'image/*'}${result.width && result.height ? ` (${result.width}×${result.height})` : ''}`;
+    }
+    if (result.imageUnavailable) return String(result.text || 'Image unavailable').slice(0, 240);
+    if (result.error) return `error: ${String(result.error).slice(0, 220)}`;
+    if (typeof result.text === 'string') return result.text.slice(0, 240);
+    if (typeof result.url === 'string') return result.url.slice(0, 240);
+    try { return JSON.stringify(result).slice(0, 240); } catch { return 'result'; }
+  }
+
+  function toolEventsHtml(events) {
+    if (!Array.isArray(events) || !events.length) return '';
+    const rows = events.map((ev) => {
+      const status = ev.status || 'pending';
+      const approval = ev.approval === 'requesting'
+        ? 'awaiting approval'
+        : ev.approval === 'denied'
+          ? 'denied by user'
+          : ev.approval === 'blocked'
+            ? 'blocked'
+            : ev.approval === 'approved'
+              ? 'approved'
+              : '';
+      const label = ev.error || `${status}${approval && approval !== status ? ` · ${approval}` : ''}`;
+      const args = (() => { try { return JSON.stringify(ev.args || {}); } catch { return '{}'; } })();
+      return `
+        <div class="ai-tool" data-tool-status="${esc(status)}">
+          <div class="ai-tool-head">
+            <span class="ai-tool-name">${esc(ev.name || 'tool')}</span>
+            <span class="ai-tool-status">${esc(label)}</span>
+          </div>
+          <div class="ai-tool-args">${esc(args.slice(0, 180))}</div>
+          ${ev.resultSummary ? `<div class="ai-tool-result">${esc(String(ev.resultSummary).slice(0, 240))}</div>` : ''}
+        </div>`;
+    }).join('');
+    return `<div class="ai-tools" aria-label="Browser tool activity">${rows}</div>`;
+  }
+
   function assistantMessageHtml(message, isLast) {
     const hasText = !!message.text;
     const body = hasText
@@ -374,6 +414,7 @@
     const reasoning = message.reasoning
       ? `<details class="ai-reason"><summary>Reasoning (${formatTokens(message.reasoning.length)} chars)</summary><pre>${esc(message.reasoning)}</pre></details>`
       : '';
+    const tools = toolEventsHtml(message.toolEvents);
     const error = message.error
       ? `<div class="ai-error">${esc(String(message.error).slice(0, 700))}</div>`
       : '';
@@ -386,6 +427,7 @@
           <span class="ai-avatar">AI</span>
           <span class="ai-model">${esc(modelName)}</span>
         </div>
+        ${tools}
         ${reasoning}
         <div class="ai-bubble md" data-bubble>${body}${error}</div>
         <div class="ai-msg-foot">
@@ -493,6 +535,10 @@
     return merged;
   }
 
+  function browserToolsAvailable() {
+    return typeof window !== 'undefined' && window.PDLBrowserAgent && typeof window.PDLBrowserAgent.toolDefinitions === 'function';
+  }
+
   function systemPrompt(contextBlock) {
     const modeInstructions = [];
     if (runtime.prefs.plan) modeInstructions.push('Plan mode is enabled: begin with a short, actionable numbered plan, then provide the answer or implementation.');
@@ -500,12 +546,17 @@
     if (runtime.prefs.reasoning === 'medium') modeInstructions.push('Use balanced reasoning, state key assumptions and trade-offs, but do not reveal hidden chain-of-thought.');
     if (runtime.prefs.reasoning === 'high') modeInstructions.push('Think carefully through edge cases and verify your approach; show only a concise rationale, not hidden chain-of-thought.');
     if (runtime.prefs.auto !== false) modeInstructions.push('Auto mode: choose the response depth and structure that best fits the request.');
+    let toolNote = 'Browser tools are not available in this build. Never claim you opened a website or performed any action unless the user context explicitly shows it.';
+    if (browserToolsAvailable()) {
+      const names = window.PDLBrowserAgent.toolDefinitions().map((tool) => tool.name).join(', ');
+      toolNote = `You have browser tools available: ${names}. Use them only when the user asks you to inspect or interact with a website. Starting a browser session and every navigation require explicit user approval; if a tool result says "denied by user" or returns an error, report that honestly and do not pretend the action happened. Never claim you ran code, opened a website, clicked, typed, or took a screenshot unless the tool result or user context explicitly shows it.`;
+    }
     return [
       'You are Quantum AI, the assistant inside Quantum Lab — a free, offline-first Android development environment.',
       'Answer in GitHub-flavored Markdown. Use fenced code blocks with language tags. Be direct, correct, and useful.',
       'When sharing runnable files, use fenced blocks tagged like ```file:relative/path.ext so the app can propose changes.',
       'When a shell command should be executed on the device (for example npm install, npm run build, python3 app.py or apt install), put that command alone in a fenced ```run block. The app shows a Run button that executes it in the on-device Ubuntu terminal.',
-      'Never claim you ran code, opened the internet, or deployed anything unless the user context explicitly shows it. If you are unsure, say so.',
+      toolNote,
       ...modeInstructions,
       window.PDLSettings?.contextPrompt?.() || '',
       contextBlock ? `\nProject context follows.\n\n${contextBlock}` : ''
@@ -567,6 +618,8 @@
     return generate(text, { appendUser: true });
   }
 
+  const MAX_TOOL_ROUNDS = 6;
+
   async function generate(text, { appendUser = true } = {}) {
     if (runtime.busy) return { ok: false, error: 'Still generating. Stop the current response first.' };
     runtime.busy = true;
@@ -602,7 +655,8 @@
       model: target.model,
       createdAt: Date.now(),
       at: Date.now(),
-      streaming: true
+      streaming: true,
+      toolEvents: []
     };
     session.messages.push(assistant);
     saveSessions();
@@ -621,34 +675,163 @@
     }
 
     const history = await buildHistory(session);
+    const loopMessages = history.map((m) => ({ role: m.role, content: m.content }));
+    const tools = browserToolsAvailable() ? window.PDLBrowserAgent.toolDefinitions() : [];
+    let limitReached = false;
 
     try {
-      const result = await window.PDLProviders.streamComplete({
-        providerId: target.providerId,
-        model: target.model,
-        system: systemPrompt(contextBlock),
-        messages: history,
-        maxTokens: 4096,
-        temperature: 0.45,
-        signal: runtime.abort.signal,
-        onDelta: (piece, meta = {}) => {
-          if (!piece) return;
-          if (meta.reasoning) assistant.reasoning += piece;
-          else assistant.text += piece;
-          schedulePaint();
+      for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
+        if (runtime.abort.signal.aborted) {
+          finishStream(session, assistant, { stopped: true });
+          return { ok: false, error: 'Stopped.' };
         }
-      });
 
-      if (result) {
-        if (result.text && !assistant.text) assistant.text = result.text;
-        if (result.reasoning && !assistant.reasoning) assistant.reasoning = result.reasoning;
-        if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
+        const textBeforeRound = assistant.text;
+        let roundDelta = false;
+        let separatorAdded = false;
+        const result = await window.PDLProviders.streamComplete({
+          providerId: target.providerId,
+          model: target.model,
+          system: systemPrompt(contextBlock),
+          messages: loopMessages,
+          maxTokens: 4096,
+          temperature: 0.45,
+          tools,
+          signal: runtime.abort.signal,
+          onDelta: (piece, meta = {}) => {
+            if (!piece) return;
+            if (meta.reasoning) {
+              assistant.reasoning += piece;
+            } else {
+              if (!roundDelta && textBeforeRound) {
+                assistant.text += '\n\n';
+                separatorAdded = true;
+              }
+              roundDelta = true;
+              assistant.text += piece;
+            }
+            schedulePaint();
+          }
+        });
+
+        if (result) {
+          if (result.reasoning && !assistant.reasoning) assistant.reasoning = result.reasoning;
+          if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
+          if (result.text && assistant.text === textBeforeRound) {
+            if (assistant.text) assistant.text += '\n\n';
+            assistant.text += result.text;
+            schedulePaint();
+          }
+        }
+        void separatorAdded;
+
+        const calls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
+        if (!calls.length) break;
+
+        loopMessages.push({
+          role: 'assistant',
+          content: result?.text || '',
+          toolCalls: calls
+        });
+
+        const events = calls.map((tc, index) => {
+          const ev = {
+            id: tc.id || `call_${round}_${index}`,
+            name: tc.name || '',
+            args: tc.args || {},
+            status: 'pending',
+            approval: 'pending',
+            round
+          };
+          assistant.toolEvents.push(ev);
+          return ev;
+        });
+        renderThread();
+        saveSessions();
+        scrollToBottom();
+
+        for (let i = 0; i < calls.length; i += 1) {
+          const tc = calls[i];
+          const ev = events[i];
+          if (runtime.abort.signal.aborted) {
+            ev.status = 'stopped';
+            ev.approval = 'stopped';
+            ev.error = 'stopped';
+            renderThread();
+            finishStream(session, assistant, { stopped: true });
+            return { ok: false, error: 'Stopped.' };
+          }
+
+          ev.status = 'running';
+          ev.approval = 'requesting';
+          renderThread();
+          scrollToBottom();
+
+          let toolResult;
+          if (!window.PDLBrowserAgent || typeof window.PDLBrowserAgent.executeTool !== 'function') {
+            toolResult = { ok: false, error: 'Browser tools are unavailable' };
+          } else {
+            try {
+              toolResult = await window.PDLBrowserAgent.executeTool(tc.name, tc.args, {
+                providerId: target.providerId,
+                agentName: 'Quantum AI'
+              });
+            } catch (error) {
+              toolResult = { ok: false, error: error?.message || String(error) };
+            }
+          }
+
+          if (runtime.abort.signal.aborted) {
+            ev.status = 'stopped';
+            ev.approval = 'stopped';
+            ev.error = 'stopped';
+            ev.resultSummary = 'stopped';
+          } else if (toolResult && toolResult.error === 'denied by user') {
+            ev.status = 'denied';
+            ev.approval = 'denied';
+            ev.error = 'denied by user';
+            ev.resultSummary = 'denied by user';
+          } else if (toolResult && toolResult.ok === false) {
+            const msg = toolResult.error || 'tool failed';
+            ev.status = 'error';
+            ev.approval = /blocked/i.test(msg) ? 'blocked' : 'approved';
+            ev.error = msg;
+            ev.resultSummary = summarizeToolResult(toolResult);
+          } else {
+            ev.status = 'done';
+            ev.approval = 'approved';
+            ev.resultSummary = summarizeToolResult(toolResult);
+          }
+
+          loopMessages.push({
+            role: 'tool',
+            toolCallId: tc.id || ev.id,
+            name: tc.name,
+            result: toolResult
+          });
+          renderThread();
+          saveSessions();
+          scrollToBottom();
+
+          if (runtime.abort.signal.aborted) {
+            finishStream(session, assistant, { stopped: true });
+            return { ok: false, error: 'Stopped.' };
+          }
+        }
+
+        if (round === MAX_TOOL_ROUNDS - 1) {
+          limitReached = true;
+          break;
+        }
       }
+
       if (!assistant.text && !assistant.reasoning) {
-        assistant.error = 'The provider returned an empty response. Try another free model.';
+        assistant.error = limitReached
+          ? `Reached the ${MAX_TOOL_ROUNDS}-round browser tool limit before a final answer.`
+          : 'The provider returned an empty response. Try another free model.';
       }
       finishStream(session, assistant, {});
-      return { ok: !assistant.error, text: assistant.text };
+      return { ok: !assistant.error, text: assistant.text, error: assistant.error };
     } catch (error) {
       if (error && error.name === 'AbortError') {
         finishStream(session, assistant, { stopped: true });
@@ -685,6 +868,11 @@
     if (runtime.abort) {
       try { runtime.abort.abort(); } catch { /* ignore */ }
     }
+    try {
+      if (window.PDLBrowserAgent && typeof window.PDLBrowserAgent.state === 'function' && window.PDLBrowserAgent.state().active) {
+        window.PDLBrowserAgent.stop();
+      }
+    } catch { /* ignore */ }
   }
 
   async function regenerate(messageId) {
@@ -1258,6 +1446,12 @@
 
     window.addEventListener('pdl:refresh-ai', () => {
       if (runtime.mounted) render();
+    });
+
+    window.addEventListener('pdl:browser-stop', () => {
+      if (runtime.busy && runtime.abort) {
+        try { runtime.abort.abort(); } catch { /* ignore */ }
+      }
     });
 
     render();

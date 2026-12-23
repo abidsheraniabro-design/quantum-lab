@@ -2,9 +2,20 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current branch status (v1.5.5 — unreleased)
+## Current branch status (v1.5.6 — unreleased)
 
-> v1.5.5 is in progress on the `fix/v1.5.5-mobile-optimization-proxy` branch. It is not tagged or released yet; this section records what is implemented and verified in the repo and tests, not a shipped-release claim.
+> v1.5.6 is in progress on the `feat/v1.5.6-browser-tool-calling` branch. It is not merged to `main` or shipped yet; this section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Browser-agent tool calling for chat & agent team (v1.5.6)
+- **Provider-agnostic tool schemas** — `web/browser-agent.js` exports `toolDefinitions()` for `navigate(url)`, `screenshot()`, `click(selector)`, `type(selector,text)`, `readText()`, `waitFor(selector,timeoutMs)`, `back()`, and `close()`, plus `executeTool(name, args)` which validates arguments, starts the approved browser session before the first tool call, invokes the existing browser actions, and returns JSON-serializable results. Invalid or malformed arguments return an error result instead of crashing.
+- **Screenshot payloads** — `screenshot()` returns a provider-shaped image payload (Gemini `inlineData`, OpenAI-compatible `image_url`, and Ollama `images` forms) when the browser driver supplies image bytes; text-only drivers return a clear `Image unavailable:` fallback marked `imageUnavailable: true`.
+- **Provider tool calling** — `web/providers.js` preserves structured tool-call/tool-result messages in `prepare()`, forwards provider tool schemas, parses `functionCall` / `tool_calls` for Gemini and OpenAI-compatible providers (including streaming argument fragments), and supports Ollama best-effort. `complete()` and `streamComplete()` now return `{ text, toolCalls: [{ id, name, args }] }`. CLI harness providers do not receive browser tools and return an empty `toolCalls` array.
+- **Chat agentic loop** — `web/chat.js` runs up to 6 tool rounds per reply, feeds tool results back to the model, renders tool calls/results/approval state in the transcript, and keeps the existing no-provider toast + model-picker path. The system prompt now advertises the browser tools honestly and no longer contradicts their use. An active browser banner with **Stop** is shown by the browser agent; chat Stop aborts generation and stops the active browser session (clearing the native WebView to `about:blank`).
+- **Agent-team tool loop** — `web/agents.js` `runTurn()` runs an equivalent bounded 6-round tool loop for each specialist while preserving `file:` fenced-block parsing and diff proposals.
+- **Safety gates** — every LLM browser call passes through the existing session approval, per-URL navigate approval, and dangerous-scheme blocking (`file:`, `javascript:`, `data:`, `vbscript:`). A denied approval returns `{ "error": "denied by user" }` to the model; the browser driver is never invoked.
+- **Tests** — `tests/browser-tools.test.mjs` uses mocked providers and fake browser drivers only: navigate loop with approvals + result fed back + final text, screenshot image payload + text-only fallback, denial path, 6-round cap, malformed tool args, provider without tool support returning empty `toolCalls`, streaming tool-call fragments, and `agents.js` preserving `file:` blocks. Added to `npm test`.
+- **Not verified**: real-device browser automation from an LLM chat/agent turn (native Android approval dialogs, WebView `loadUrl`, live model tool-call behavior, screenshot image round-trip to real providers, and Stop clearing the real WebView) has not been tested on a phone. CI runs JS/static wiring tests and Java compilation only. Ollama tool calling is best-effort and untested against live model servers.
+- **Also included**: Gemini model catalog/default updates from `main` (`gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, `gemini-3.1-flash-lite`; no deprecated 2.x IDs).
 
 ### Mobile optimization, local proxy & provider failover (v1.5.5)
 - **Mobile optimization (implemented)** — `MobileOptimizationService.java` uses a foreground notification and `PARTIAL_WAKE_LOCK` for long operations. `LinuxManager` starts/stops it around streaming shell commands and argv runs, and `CliBridge.java` now starts it when a long-lived CLI session spawns and calls `refreshMobileOptimization()` to release it when the last session stops/exits. `web/agents.js` drives `PDNative.notifyAgentWorking`, whose `NotificationChannel` creation is guarded by `Build.VERSION.SDK_INT >= Build.VERSION_CODES.O`; `MobileOptimizationService.stopWork()` sends `ACTION_STOP` with `startService()` rather than `startForegroundService()` so Android O+ does not demand `startForeground()` for a stop-only command. `web/terminal.js` refits the terminal on `visualViewport` resize.
@@ -109,6 +120,7 @@ node tests/terminal-server.test.mjs   # starts a real backend on a private port
 node --test tests/native-bundle.test.mjs  # checks the bundled PRoot/Ubuntu assets
 node --test tests/security-exec.test.mjs  # checks safe argv execution and injection rejection
 node --test tests/browser-agent.test.mjs  # browser agent unit tests + static wiring checks
+node --test tests/browser-tools.test.mjs  # mocked-provider tool schema, parsing, chat/agents loops, safety gates
 node --test tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs  # fake CLI bridge + adapters/wiring
 cd web-src && pnpm build              # rebuilds CodeMirror + xterm bundles
 ```

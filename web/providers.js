@@ -651,11 +651,399 @@
 
   function prepare(providerId, messages, system) {
     const safeSystem = window.PDLVault.redactSecrets(system);
-    const safeMessages = messages.map((m) => ({
-      role: m.role,
-      content: window.PDLVault.redactSecrets(m.content)
-    }));
+    // Preserve structured tool-call/tool-result messages while redacting every
+    // string leaf (including JSON arguments and nested image payload metadata).
+    const redactDeep = (value) => {
+      if (typeof value === 'string') return window.PDLVault.redactSecrets(value);
+      if (Array.isArray(value)) return value.map(redactDeep);
+      if (value && typeof value === 'object') {
+        const out = {};
+        for (const [key, inner] of Object.entries(value)) out[key] = redactDeep(inner);
+        return out;
+      }
+      return value;
+    };
+    const safeMessages = (messages || []).map((m) => {
+      const out = {};
+      for (const [key, value] of Object.entries(m || {})) {
+        out[key] = redactDeep(value);
+      }
+      return out;
+    });
     return { safeSystem, safeMessages };
+  }
+
+  /* ---------------- tool-calling helpers ---------------- */
+
+  function normalizeToolSchemas(tools) {
+    if (!Array.isArray(tools)) return [];
+    return tools.filter((tool) => tool && typeof tool.name === 'string' && tool.name).map((tool) => ({
+      name: tool.name,
+      description: tool.description || '',
+      parameters: tool.parameters || tool.inputSchema || { type: 'object', properties: {} }
+    }));
+  }
+
+  function openaiToolSchemas(tools) {
+    return normalizeToolSchemas(tools).map((tool) => ({
+      type: 'function',
+      function: { name: tool.name, description: tool.description, parameters: tool.parameters }
+    }));
+  }
+
+  function geminiToolSchemas(tools) {
+    const declarations = normalizeToolSchemas(tools).map((tool) => ({
+      name: tool.name,
+      description: tool.description,
+      parameters: tool.parameters
+    }));
+    return declarations.length ? [{ functionDeclarations: declarations }] : null;
+  }
+
+  function extractToolCalls(message) {
+    if (!message || typeof message !== 'object') return [];
+    const raw = Array.isArray(message.toolCalls) && message.toolCalls.length
+      ? message.toolCalls
+      : (Array.isArray(message.tool_calls) ? message.tool_calls : []);
+    return raw.map((tc, index) => {
+      const fn = (tc && tc.function) || tc || {};
+      const info = normalizeCallArgs(fn.arguments !== undefined ? fn.arguments : fn.args);
+      const out = {
+        id: tc.id || fn.id || `call_${index}`,
+        name: fn.name || tc.name || '',
+        args: info.args
+      };
+      if (info.argsRaw != null) out.argsRaw = info.argsRaw;
+      if (info.argsParseError) out.argsParseError = info.argsParseError;
+      return out;
+    });
+  }
+
+  function normalizeCallArgs(raw) {
+    if (typeof raw === 'string') {
+      if (!raw.trim()) return { args: {} };
+      const parsed = safeJson(raw);
+      if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+        return { args: {}, argsRaw: raw, argsParseError: 'Malformed JSON tool arguments' };
+      }
+      return { args: parsed };
+    }
+    if (raw && typeof raw === 'object' && !Array.isArray(raw)) return { args: raw };
+    if (raw == null) return { args: {} };
+    return { args: {}, argsRaw: String(raw), argsParseError: 'Tool arguments must be a JSON object' };
+  }
+
+  function parseOpenAIToolCalls(rawCalls) {
+    if (!Array.isArray(rawCalls)) return [];
+    return rawCalls.map((tc, index) => {
+      const fn = (tc && tc.function) || tc || {};
+      const info = normalizeCallArgs(fn.arguments !== undefined ? fn.arguments : fn.args);
+      const out = {
+        id: tc.id || fn.id || `call_${index}`,
+        name: fn.name || tc.name || '',
+        args: info.args
+      };
+      if (info.argsRaw != null) out.argsRaw = info.argsRaw;
+      if (info.argsParseError) out.argsParseError = info.argsParseError;
+      return out;
+    });
+  }
+
+  function finalizeStreamToolCalls(entries) {
+    return (entries || []).filter(Boolean).map((entry, index) => {
+      const info = entry.argsRaw
+        ? normalizeCallArgs(entry.argsRaw)
+        : { args: entry.args || {} };
+      const out = {
+        id: entry.id || `call_${index}`,
+        name: entry.name || '',
+        args: info.args
+      };
+      if (info.argsRaw != null) out.argsRaw = info.argsRaw;
+      if (info.argsParseError) out.argsParseError = info.argsParseError;
+      return out;
+    });
+  }
+
+  function getImageFromResult(result) {
+    if (!result || typeof result !== 'object') return null;
+    const candidates = [];
+    if (result.type === 'image' && typeof result.base64 === 'string' && result.base64) {
+      candidates.push({ mimeType: result.mimeType || 'image/png', base64: result.base64 });
+    }
+    const inline = result.inlineData || result.providerPayload?.gemini?.inlineData;
+    if (inline && typeof inline.data === 'string' && inline.data && inline.mimeType) {
+      candidates.push({ mimeType: inline.mimeType, base64: inline.data });
+    }
+    const url = result.image_url?.url || result.providerPayload?.openai?.image_url?.url;
+    if (typeof url === 'string' && url.startsWith('data:image/')) {
+      const match = /^data:(image\/[^;]+);base64,(.*)$/s.exec(url);
+      if (match) candidates.push({ mimeType: match[1], base64: match[2] });
+    }
+    const image = candidates.find((item) => /^image\//i.test(item.mimeType) && item.base64);
+    if (!image) return null;
+    return {
+      mimeType: image.mimeType,
+      base64: image.base64,
+      dataUrl: `data:${image.mimeType};base64,${image.base64}`
+    };
+  }
+
+  function toolResultForModel(result) {
+    if (result && typeof result === 'object') {
+      const out = {};
+      for (const [key, value] of Object.entries(result)) {
+        if (['base64', 'dataUrl', 'providerPayload', 'inlineData', 'image_url', 'payload'].includes(key)) continue;
+        out[key] = value;
+      }
+      if (out.type === 'image' && !out.text) out.text = 'Screenshot captured.';
+      return out;
+    }
+    return { result: result == null ? null : result };
+  }
+
+  function toolResultAsText(result) {
+    try { return JSON.stringify(toolResultForModel(result)); }
+    catch { return JSON.stringify({ ok: false, error: 'Unserializable tool result' }); }
+  }
+
+  function buildGeminiContents(safeMessages) {
+    const contents = [];
+    for (const m of (safeMessages || [])) {
+      if (m.role === 'assistant' || m.role === 'model') {
+        const parts = [];
+        if (m.content != null && m.content !== '') {
+          if (Array.isArray(m.content)) {
+            for (const part of m.content) {
+              if (part && typeof part === 'object' && part.type === 'text') parts.push({ text: part.text || '' });
+              else if (typeof part === 'string') parts.push({ text: part });
+            }
+          } else {
+            parts.push({ text: String(m.content) });
+          }
+        }
+        for (const tc of extractToolCalls(m)) {
+          const functionCall = { name: tc.name, args: tc.args || {} };
+          if (tc.id) functionCall.id = tc.id;
+          parts.push({ functionCall });
+        }
+        if (parts.length) contents.push({ role: 'model', parts });
+        continue;
+      }
+      if (m.role === 'tool') {
+        const result = m.result !== undefined ? m.result : (typeof m.content === 'string' ? safeJson(m.content) : m.content);
+        const parts = [{
+          functionResponse: {
+            name: m.name || 'tool',
+            response: toolResultForModel(result)
+          }
+        }];
+        const image = getImageFromResult(result);
+        if (image) parts.push({ inlineData: { mimeType: image.mimeType, data: image.base64 } });
+        contents.push({ role: 'user', parts });
+        continue;
+      }
+      const parts = [];
+      if (Array.isArray(m.content)) {
+        for (const part of m.content) {
+          if (typeof part === 'string') {
+            parts.push({ text: part });
+          } else if (part && typeof part === 'object') {
+            if (part.inlineData) parts.push({ inlineData: part.inlineData });
+            else if (part.type === 'text') parts.push({ text: part.text || '' });
+            else if (part.type === 'image_url' || part.type === 'image') {
+              const inline = part.inlineData || part.image_url?.inlineData;
+              if (inline) parts.push({ inlineData: inline });
+              else {
+                const match = /^data:(image\/[^;]+);base64,(.*)$/s.exec(part.image_url?.url || part.dataUrl || '');
+                if (match) parts.push({ inlineData: { mimeType: match[1], data: match[2] } });
+              }
+            }
+          }
+        }
+      } else if (m.content != null && m.content !== '') {
+        parts.push({ text: String(m.content) });
+      }
+      if (parts.length) contents.push({ role: 'user', parts });
+    }
+    return contents;
+  }
+
+  function openAIContentPartImage(part) {
+    if (!part || typeof part !== 'object') return '';
+    if (typeof part.image_url === 'string') return part.image_url;
+    if (part.image_url && typeof part.image_url.url === 'string') return part.image_url.url;
+    if (typeof part.dataUrl === 'string') return part.dataUrl;
+    if (part.inlineData && part.inlineData.data) {
+      return `data:${part.inlineData.mimeType || 'image/png'};base64,${part.inlineData.data}`;
+    }
+    return '';
+  }
+
+  function buildOpenAIMessages(safeSystem, safeMessages) {
+    const out = [];
+    if (safeSystem) out.push({ role: 'system', content: safeSystem });
+    for (const m of (safeMessages || [])) {
+      if (m.role === 'assistant') {
+        const tcs = extractToolCalls(m);
+        if (tcs.length) {
+          out.push({
+            role: 'assistant',
+            content: m.content != null && m.content !== '' ? (typeof m.content === 'string' ? m.content : JSON.stringify(m.content)) : null,
+            tool_calls: tcs.map((tc) => ({
+              id: tc.id || `call_${tc.name}`,
+              type: 'function',
+              function: {
+                name: tc.name,
+                arguments: typeof tc.args === 'string' ? tc.args : JSON.stringify(tc.args || {})
+              }
+            }))
+          });
+        } else {
+          out.push({
+            role: 'assistant',
+            content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content == null ? '' : m.content)
+          });
+        }
+        continue;
+      }
+      if (m.role === 'tool') {
+        const result = m.result !== undefined ? m.result : (typeof m.content === 'string' ? safeJson(m.content) : m.content);
+        const image = getImageFromResult(result);
+        const toolMsg = {
+          role: 'tool',
+          tool_call_id: m.toolCallId || m.tool_call_id || `call_${m.name || 'tool'}`,
+          content: toolResultAsText(result)
+        };
+        if (m.name) toolMsg.name = m.name;
+        out.push(toolMsg);
+        if (image) {
+          out.push({
+            role: 'user',
+            content: [
+              { type: 'text', text: 'Browser screenshot tool result:' },
+              { type: 'image_url', image_url: { url: image.dataUrl } }
+            ]
+          });
+        }
+        continue;
+      }
+      if (m.role === 'system') {
+        out.push({ role: 'system', content: typeof m.content === 'string' ? m.content : JSON.stringify(m.content == null ? '' : m.content) });
+        continue;
+      }
+      if (Array.isArray(m.content)) {
+        const parts = [];
+        for (const part of m.content) {
+          if (typeof part === 'string') parts.push({ type: 'text', text: part });
+          else if (part && typeof part === 'object') {
+            if (part.type === 'text') parts.push({ type: 'text', text: part.text || '' });
+            else if (part.type === 'image_url' || part.type === 'image' || part.dataUrl || part.inlineData) {
+              const url = openAIContentPartImage(part);
+              if (url) parts.push({ type: 'image_url', image_url: { url } });
+            }
+          }
+        }
+        out.push({ role: 'user', content: parts });
+      } else {
+        out.push({ role: 'user', content: m.content == null ? '' : String(m.content) });
+      }
+    }
+    return out;
+  }
+
+  function buildOllamaMessages(safeSystem, safeMessages) {
+    const out = [];
+    if (safeSystem) out.push({ role: 'system', content: safeSystem });
+    for (const m of (safeMessages || [])) {
+      if (m.role === 'assistant') {
+        const tcs = extractToolCalls(m);
+        if (tcs.length) {
+          out.push({
+            role: 'assistant',
+            content: m.content == null ? '' : String(m.content),
+            tool_calls: tcs.map((tc) => ({ function: { name: tc.name, arguments: tc.args || {} } }))
+          });
+        } else {
+          out.push({ role: 'assistant', content: m.content == null ? '' : String(m.content) });
+        }
+        continue;
+      }
+      if (m.role === 'tool') {
+        const result = m.result !== undefined ? m.result : (typeof m.content === 'string' ? safeJson(m.content) : m.content);
+        const image = getImageFromResult(result);
+        out.push({
+          role: 'tool',
+          content: toolResultAsText(result),
+          tool_name: m.name || 'tool'
+        });
+        if (image) out.push({ role: 'user', content: 'Browser screenshot attached.', images: [image.base64] });
+        continue;
+      }
+      if (m.role === 'system') {
+        out.push({ role: 'system', content: m.content == null ? '' : String(m.content) });
+        continue;
+      }
+      if (Array.isArray(m.content)) {
+        const textParts = [];
+        const images = [];
+        for (const part of m.content) {
+          if (typeof part === 'string') textParts.push(part);
+          else if (part && typeof part === 'object') {
+            if (part.type === 'text') textParts.push(part.text || '');
+            else {
+              const url = openAIContentPartImage(part);
+              const match = /^data:image\/[^;]+;base64,(.*)$/s.exec(url || '');
+              if (match) images.push(match[1]);
+              else if (part.inlineData?.data) images.push(part.inlineData.data);
+            }
+          }
+        }
+        const msg = { role: 'user', content: textParts.join('\n') };
+        if (images.length) msg.images = images;
+        out.push(msg);
+      } else {
+        out.push({ role: 'user', content: m.content == null ? '' : String(m.content) });
+      }
+    }
+    return out;
+  }
+
+  function parseGeminiResponse(json) {
+    const parts = json?.candidates?.[0]?.content?.parts || [];
+    let text = '';
+    const toolCalls = [];
+    parts.forEach((part, index) => {
+      if (typeof part?.text === 'string') text += part.text;
+      if (part?.functionCall) {
+        const info = normalizeCallArgs(part.functionCall.args);
+        const call = {
+          id: part.functionCall.id || `call_${index}`,
+          name: part.functionCall.name || '',
+          args: info.args
+        };
+        if (info.argsRaw != null) call.argsRaw = info.argsRaw;
+        if (info.argsParseError) call.argsParseError = info.argsParseError;
+        toolCalls.push(call);
+      }
+    });
+    return { text, toolCalls };
+  }
+
+  function parseOpenAIResponse(json) {
+    const message = json?.choices?.[0]?.message || {};
+    return {
+      text: message.content || '',
+      toolCalls: parseOpenAIToolCalls(message.tool_calls)
+    };
+  }
+
+  function parseOllamaResponse(json) {
+    const message = json?.message || {};
+    return {
+      text: message.content || '',
+      toolCalls: parseOpenAIToolCalls(message.tool_calls)
+    };
   }
 
   function streamHeaders(providerId, key, extra = {}) {
@@ -779,7 +1167,7 @@
 
   /* ---------------- non-streaming ---------------- */
 
-  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25 }) {
+  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [] }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -790,7 +1178,7 @@
         system
       });
       recordUsage(providerId, 0, Math.round((res.text || '').length / 4));
-      return res;
+      return { ...res, toolCalls: Array.isArray(res.toolCalls) ? res.toolCalls : [] };
     }
     const key = await getApiKey(providerId);
     if (state.requiresKey && !key) {
@@ -799,15 +1187,16 @@
     const modelId = model || state.customModel || state.models[0]?.id;
     const base = state.baseUrl.replace(/\/+$/, '');
     const { safeSystem, safeMessages } = prepare(providerId, messages, system);
+    const safeTools = normalizeToolSchemas(tools);
 
     if (providerId === 'gemini') {
       const url = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
-      const contents = safeMessages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }]
-      }));
-      const payload = { contents, generationConfig: { temperature, maxOutputTokens: maxTokens } };
+      const payload = {
+        contents: buildGeminiContents(safeMessages),
+        generationConfig: { temperature, maxOutputTokens: maxTokens }
+      };
       if (safeSystem) payload.systemInstruction = { parts: [{ text: safeSystem }] };
+      if (safeTools.length) payload.tools = geminiToolSchemas(safeTools);
       const res = await window.PDLVault.httpFetch(url, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -815,48 +1204,53 @@
       });
       const json = safeJson(res.body);
       if (!res.ok) throw new Error(json?.error?.message || `Gemini HTTP ${res.status}`);
-      const text = json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || '';
+      const parsed = parseGeminiResponse(json);
       const usage = json?.usageMetadata || {};
       recordUsage(providerId, usage.promptTokenCount || 0, usage.candidatesTokenCount || 0);
-      return { text, providerId, model: modelId, usage };
+      return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage };
     }
 
     if (providerId === 'ollama') {
       const url = `${base}/api/chat`;
-      const allMsgs = safeSystem ? [{ role: 'system', content: safeSystem }, ...safeMessages] : safeMessages;
+      const allMsgs = buildOllamaMessages(safeSystem, safeMessages);
+      const payload = { model: modelId, messages: allMsgs, stream: false, options: { temperature } };
+      if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
       const res = await window.PDLVault.httpFetch(url, {
         method: 'POST',
         headers: streamHeaders(providerId, key),
-        body: JSON.stringify({ model: modelId, messages: allMsgs, stream: false, options: { temperature } })
+        body: JSON.stringify(payload)
       });
       const json = safeJson(res.body);
       if (!res.ok) throw new Error(json?.error || `Ollama HTTP ${res.status}`);
-      const text = json?.message?.content || '';
+      const parsed = parseOllamaResponse(json);
       recordUsage(providerId, json?.prompt_eval_count || 0, json?.eval_count || 0);
-      return { text, providerId, model: modelId, usage: {} };
+      return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage: {} };
     }
 
     const url = `${base}/chat/completions`;
-    const allMsgs = safeSystem ? [{ role: 'system', content: safeSystem }, ...safeMessages] : safeMessages;
+    const allMsgs = buildOpenAIMessages(safeSystem, safeMessages);
+    const payload = { model: modelId, messages: allMsgs, temperature, max_tokens: maxTokens };
+    if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
     const res = await window.PDLVault.httpFetch(url, {
       method: 'POST',
       headers: streamHeaders(providerId, key),
-      body: JSON.stringify({ model: modelId, messages: allMsgs, temperature, max_tokens: maxTokens })
+      body: JSON.stringify(payload)
     });
     const json = safeJson(res.body);
     if (!res.ok) throw new Error(json?.error?.message || json?.message || `${state.name} HTTP ${res.status}`);
-    const text = json?.choices?.[0]?.message?.content || '';
+    const parsed = parseOpenAIResponse(json);
     const usage = json?.usage || {};
     recordUsage(providerId, usage.prompt_tokens || 0, usage.completion_tokens || 0);
-    return { text, providerId, model: modelId, usage };
+    return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage };
   }
 
-  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, skipFallback = false }) {
+  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], skipFallback = false }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
     for (const pid of order) {
       try {
-        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature });
+        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature, tools });
+        if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
         if (pid !== providerId) out.fallbackFrom = providerId;
         return out;
       } catch (err) {
@@ -873,7 +1267,7 @@
 
   /* ---------------- streaming ---------------- */
 
-  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, onDelta, signal }) {
+  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -886,7 +1280,7 @@
         signal
       });
       recordUsage(providerId, 0, Math.round((res.text || '').length / 4));
-      return res;
+      return { ...res, toolCalls: Array.isArray(res.toolCalls) ? res.toolCalls : [] };
     }
     const key = await getApiKey(providerId);
     if (state.requiresKey && !key) throw new Error(`${state.name} API key is not configured.`);
@@ -894,6 +1288,7 @@
     const modelId = model || state.customModel || state.models[0]?.id;
     const base = state.baseUrl.replace(/\/+$/, '');
     const { safeSystem, safeMessages } = prepare(providerId, messages, system);
+    const safeTools = normalizeToolSchemas(tools);
 
     let url;
     let body;
@@ -904,35 +1299,45 @@
     let completionTokens = 0;
     let reasoning = '';
     let text = '';
+    const geminiStreamCalls = [];
+    const openaiStreamCalls = [];
+    const ollamaStreamCalls = [];
 
     if (providerId === 'gemini') {
-      const contents = safeMessages.map((m) => ({
-        role: m.role === 'assistant' ? 'model' : 'user',
-        parts: [{ text: m.content }]
-      }));
-      const payload = { contents, generationConfig: { temperature, maxOutputTokens: maxTokens } };
+      const payload = {
+        contents: buildGeminiContents(safeMessages),
+        generationConfig: { temperature, maxOutputTokens: maxTokens }
+      };
       if (safeSystem) payload.systemInstruction = { parts: [{ text: safeSystem }] };
+      if (safeTools.length) payload.tools = geminiToolSchemas(safeTools);
       url = `${base}/models/${encodeURIComponent(modelId)}:streamGenerateContent?alt=sse&key=${encodeURIComponent(key)}`;
       headers = { 'Content-Type': 'application/json' };
       body = JSON.stringify(payload);
     } else if (providerId === 'ollama') {
-      const allMsgs = safeSystem ? [{ role: 'system', content: safeSystem }, ...safeMessages] : safeMessages;
+      const payload = {
+        model: modelId,
+        messages: buildOllamaMessages(safeSystem, safeMessages),
+        stream: true,
+        options: { temperature }
+      };
+      if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
       url = `${base}/api/chat`;
       headers = streamHeaders(providerId, key);
-      body = JSON.stringify({ model: modelId, messages: allMsgs, stream: true, options: { temperature } });
+      body = JSON.stringify(payload);
       parser = 'ndjson';
     } else {
-      const allMsgs = safeSystem ? [{ role: 'system', content: safeSystem }, ...safeMessages] : safeMessages;
-      url = `${base}/chat/completions`;
-      headers = streamHeaders(providerId, key);
-      body = JSON.stringify({
+      const payload = {
         model: modelId,
-        messages: allMsgs,
+        messages: buildOpenAIMessages(safeSystem, safeMessages),
         temperature,
         max_tokens: maxTokens,
         stream: true,
         stream_options: { include_usage: true }
-      });
+      };
+      if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
+      url = `${base}/chat/completions`;
+      headers = streamHeaders(providerId, key);
+      body = JSON.stringify(payload);
     }
 
     let response;
@@ -941,8 +1346,9 @@
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       // CORS / fetch failure: retry once through the native bridge or buffered path
-      const fallback = await complete({ providerId, model: modelId, messages, system, maxTokens, temperature, skipFallback: true });
+      const fallback = await complete({ providerId, model: modelId, messages, system, maxTokens, temperature, tools, skipFallback: true });
       if (fallback.text) onDelta(fallback.text, { full: true });
+      if (!Array.isArray(fallback.toolCalls)) fallback.toolCalls = [];
       return fallback;
     }
 
@@ -956,6 +1362,27 @@
       throw new Error(message);
     }
 
+    const accumulateOpenAICallChunks = (rawCalls) => {
+      if (!Array.isArray(rawCalls)) return;
+      for (const tc of rawCalls) {
+        if (!tc) continue;
+        const index = Number.isInteger(tc.index) ? tc.index : openaiStreamCalls.length;
+        if (!openaiStreamCalls[index]) openaiStreamCalls[index] = { id: '', name: '', args: {}, argsRaw: '' };
+        const entry = openaiStreamCalls[index];
+        if (tc.id) entry.id = tc.id;
+        const fn = tc.function || tc;
+        if (fn && typeof fn.name === 'string' && fn.name) {
+          if (!entry.name) entry.name = fn.name;
+          else if (fn.name !== entry.name && !entry.name.endsWith(fn.name)) entry.name += fn.name;
+        }
+        const argSource = fn && fn.arguments !== undefined
+          ? fn.arguments
+          : (fn && fn.args !== undefined ? fn.args : undefined);
+        if (typeof argSource === 'string') entry.argsRaw += argSource;
+        else if (argSource && typeof argSource === 'object') Object.assign(entry.args, argSource);
+      }
+    };
+
     const handle = (json) => {
       if (!json) return;
       if (providerId === 'gemini') {
@@ -966,6 +1393,18 @@
             text += part.text;
             onDelta(part.text, { reasoning: !!part.thought });
             if (part.thought) reasoning += part.text;
+          }
+          if (part.functionCall) {
+            const fc = part.functionCall;
+            const idx = Number.isInteger(fc.index) ? fc.index : geminiStreamCalls.length;
+            if (!geminiStreamCalls[idx]) {
+              geminiStreamCalls[idx] = { id: fc.id || `call_${idx}`, name: fc.name || '', args: {} };
+            }
+            const entry = geminiStreamCalls[idx];
+            if (fc.id) entry.id = fc.id;
+            if (fc.name) entry.name = fc.name;
+            if (typeof fc.args === 'string') entry.argsRaw = (entry.argsRaw || '') + fc.args;
+            else if (fc.args && typeof fc.args === 'object') Object.assign(entry.args, fc.args);
           }
         }
         if (json.usageMetadata) usage = json.usageMetadata;
@@ -980,6 +1419,22 @@
           if (json.message.content) {
             text += json.message.content;
             onDelta(json.message.content, {});
+          }
+          if (Array.isArray(json.message.tool_calls)) {
+            json.message.tool_calls.forEach((tc, i) => {
+              const fn = (tc && tc.function) || tc || {};
+              const index = Number.isInteger(tc?.index) ? tc.index : i;
+              if (!ollamaStreamCalls[index]) ollamaStreamCalls[index] = { id: tc?.id || `call_${index}`, name: '', args: {} };
+              const entry = ollamaStreamCalls[index];
+              if (fn.name) entry.name = fn.name;
+              if (typeof fn.arguments === 'string') {
+                const info = normalizeCallArgs(fn.arguments);
+                Object.assign(entry.args, info.args);
+                if (info.argsParseError) { entry.err = info.argsParseError; entry.raw = fn.arguments; }
+              } else if (fn.arguments && typeof fn.arguments === 'object') {
+                Object.assign(entry.args, fn.arguments);
+              }
+            });
           }
         }
         if (json.done) {
@@ -999,6 +1454,13 @@
       if (think) {
         reasoning += think;
         onDelta(think, { reasoning: true });
+      }
+      if (Array.isArray(delta.tool_calls)) accumulateOpenAICallChunks(delta.tool_calls);
+      if (Array.isArray(choice?.message?.tool_calls)) {
+        for (const tc of choice.message.tool_calls) {
+          const index = openaiStreamCalls.length;
+          accumulateOpenAICallChunks([{ ...tc, index }]);
+        }
       }
       if (json.usage) {
         promptTokens = json.usage.prompt_tokens || promptTokens;
@@ -1020,7 +1482,7 @@
       if (json) handle(json);
     }
 
-    if (!text && !reasoning) {
+    if (!text && !reasoning && !geminiStreamCalls.length && !openaiStreamCalls.length && !ollamaStreamCalls.length) {
       // provider ignored stream=true: parse as a normal completion
       const json = safeJson(fallbackText);
       const bufferText = json?.choices?.[0]?.message?.content || json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || json?.message?.content || '';
@@ -1028,6 +1490,16 @@
         text = bufferText;
         onDelta(bufferText, {});
       }
+      if (json) handle(json);
+    }
+
+    let streamToolCalls = [];
+    if (providerId === 'gemini') {
+      streamToolCalls = finalizeStreamToolCalls(geminiStreamCalls);
+    } else if (parser === 'ndjson') {
+      streamToolCalls = finalizeStreamToolCalls(ollamaStreamCalls);
+    } else {
+      streamToolCalls = finalizeStreamToolCalls(openaiStreamCalls);
     }
 
     if (providerId === 'gemini') {
@@ -1035,10 +1507,10 @@
       completionTokens = usage.candidatesTokenCount || completionTokens;
     }
     recordUsage(providerId, promptTokens, completionTokens);
-    return { text, reasoning, providerId, model: modelId, usage };
+    return { text, reasoning, toolCalls: streamToolCalls, providerId, model: modelId, usage };
   }
 
-  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, onDelta, signal, skipFallback = false }) {
+  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, skipFallback = false }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
     for (const pid of order) {
@@ -1054,6 +1526,7 @@
           system,
           maxTokens,
           temperature,
+          tools,
           onDelta: (delta, meta) => { if (delta) deltas.push({ delta, meta: meta || {} }); },
           signal
         });
@@ -1068,6 +1541,7 @@
         // and try the next provider in the failover order.
         continue;
       }
+      if (!Array.isArray(res.toolCalls)) res.toolCalls = [];
       for (const d of deltas) {
         if (onDelta) onDelta(d.delta, d.meta);
       }

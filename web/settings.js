@@ -1031,12 +1031,13 @@
         ${kv('Screenshots', 'unavailable')}
         ${unavailable('Open Accessibility settings', 'Enable an accessibility service for Android automation', 'Open settings', 'open-accessibility-settings')}
       `)}
-      ${note('This app does not request accessibility or screen-capture permissions. Agent tools are limited to the project files and terminal you explicitly open.')}
+      ${note('This app does not request accessibility or screen-capture permissions. Agent tools are limited to the project files, terminal, and explicitly approved browser sessions you open.')}
     `;
   }
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.6', 'NEW', 'Browser tools in AI chat & agents', 'Provider tool calling wires navigate, screenshot, click, type, readText, waitFor, back and close into chat and the four-agent team with session/per-URL approval gates, dangerous-scheme blocking, a 6-round tool loop, provider-shaped screenshot payloads, and visible tool/approval status.'],
       ['1.5.6', 'FIX', 'Updated Gemini model IDs', 'Replaced deprecated Gemini 2.x model IDs with current stable Gemini 3.x models: gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash and gemini-3.1-flash-lite. Updated provider catalogs, routing defaults, opencode.json and tests.'],
       ['1.5.5', 'NEW', 'Mobile optimization, local proxy & failover', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, CliBridge session wake-lock wiring, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow. Local OpenAI-compatible loopback proxy wired into Settings with vault token, native approval, running banner and stop button. Provider failover tests fixed and included in npm test; opencode.json import/export available in Settings.'],
       ['1.5.4', 'NEW', 'In-app APK self-update', 'Updater state machine wired to the app shell, Settings, and native AppUpdater bridge with SHA-256 checksum + signing-certificate verification, PackageInstaller in-place install (Android 10+), FileProvider fallback (pre-Android 10), and actionable key-mismatch guidance.'],

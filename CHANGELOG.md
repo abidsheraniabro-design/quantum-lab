@@ -2,6 +2,18 @@
 
 ## [1.5.6] — 2026-12-23
 
+### Added
+- Wired the v1.5.2 browser-agent actions into LLM chat and the four-agent team through provider tool calling (`web/browser-agent.js`, `web/providers.js`, `web/chat.js`, `web/agents.js`, `web/app.js`, `web/styles.css`).
+- `web/browser-agent.js`: exported `toolDefinitions()` (provider-agnostic schemas for `navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`) and `executeTool(name, args)`. Tool calls validate arguments, require `startSession()` approval before the first action, preserve per-URL navigate approval and dangerous-scheme blocking, map denials to `{ error: "denied by user" }`, and return serializable results. Screenshot returns Gemini `inlineData` / OpenAI `image_url` / Ollama `images` payloads when image data exists, or a text-only `Image unavailable:` result marked `imageUnavailable: true`.
+- `web/providers.js`: `prepare()` now preserves tool-call/tool-result structures; Gemini, OpenAI-compatible (including streaming `tool_calls` argument fragments), and best-effort Ollama adapters forward tool schemas and parse `functionCall` / `tool_calls`; `complete()` and `streamComplete()` accept `tools` and return `{ text, toolCalls: [{ id, name, args }] }`. Harness providers return empty `toolCalls`.
+- `web/chat.js`: bounded 6-round agentic tool loop, tool call/result/approval rendering in the transcript, honest browser-tool system prompt, existing no-provider toast/model-picker path retained, and Stop aborts generation plus ends the active browser session. Active browser banner with Stop is provided by the browser agent.
+- `web/agents.js`: equivalent bounded 6-round tool loop in `runTurn()` while keeping `file:` fenced-block proposal parsing intact; `web/app.js` renders agent tool events.
+- Added `tests/browser-tools.test.mjs` (mock providers/fake drivers only) and included it in `npm test`: navigate tool loop with approval + result feedback + final text, screenshot image and text-only fallback, denied path, 6-round cap, malformed args without crash, provider without tool support returning empty `toolCalls`, Gemini/OpenAI streaming tool parsing, and `agents.js` preserving file blocks.
+- Added implementation/security/testing/release documentation: `TESTING.md`, `SECURITY.md`, `KNOWN_LIMITATIONS.md`, `RELEASE_REPORT.md`, plus README v1.5.6 section and Not verified notes.
+
+### Not verified
+- Real-device LLM-driven browser control (native approval dialogs, WebView loadUrl, Stop clearing the real WebView, live screenshot round-trips to providers) and live Ollama tool calling have not been exercised on a phone or real model endpoint. CI compiles Java and runs mocked JS/static tests only.
+
 ### Fixed
 - Updated the Gemini provider model catalog, OpenAI-compatible Gemini provider and Gemini CLI models to current model IDs: `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, and `gemini-3.1-flash-lite`. Removed deprecated/shut-down IDs `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash`, and `gemini-2.5-pro`.
 - Updated hardcoded Gemini defaults in `web/providers.js`, `web/app.js`, `web/settings.js` (`opencode.json` defaults), and `opencode.json` to `gemini-3.6-flash`; added `tests/gemini-models.test.mjs` to guard against deprecated IDs and included it in `npm test`.
