@@ -10,7 +10,7 @@
 - `AppUpdater` key-mismatch messaging is actionable: it states that the signing key differs, that uninstall is required, and to back up/export data first, then install the release APK manually.
 - `android.yml` now emits `SHA256SUMS.txt` for the built APKs and uploads it to the `apk-latest` release; it also pins the update-channel signing certificate (SHA-256 `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`) so a rotated key fails CI instead of breaking in-place updates.
 - Added `tests/updater.test.mjs` (SHA256SUMS parsing, checksum verification, same-key vs key mismatch with actionable message, release picking, state machine transitions, browser fallback, native download → ready_to_install → verify/install handoff, and static wiring checks). Included in `npm test`.
-- Confirmed the update channel is pinned to the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`; v1.5.2 and v1.5.3 were verified to match, and the v1.5.4 CI build must match or fail.
+- Confirmed the update channel is pinned to the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`; v1.5.2, v1.5.3, and v1.5.4 were verified to match.
 
 ### Not verified
 - Real-device in-app self-update installation (requires a phone with Android 10+ and the install-unknown-apps setting). CI compiles the Android app and runs static JS/Java wiring checks only.
