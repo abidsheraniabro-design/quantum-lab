@@ -1106,7 +1106,7 @@
     `;
   }
 
-  const IS_SHELL = /PocketDevLab\//.test(navigator.userAgent);
+  const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
   const SECTIONS = [
     { id: 'themes', title: 'Themes', subtitle: 'Light and dark mode, and the theme gallery', icon: 'settings', group: 'Experience', render: sectionThemes, badge: () => `${prefs.theme.mode} · ${paletteName(activePaletteId())}` },
@@ -1341,7 +1341,7 @@
       case 'updater-restart': window.PDLUpdater?.relaunchApp?.(); break;
       case 'updater-open-release': openUrl(window.PDLUpdater?.machine?.state?.().releasePageUrl || window.PDLUpdater?.FALLBACK_RELEASE_URL || 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest'); break;
       case 'open-repo': openUrl('https://github.com/abidsheraniabro-design/quantum-lab'); break;
-      case 'open-apk': openUrl('https://github.com/abidsheraniabro-design/quantum-lab/releases/download/apk-latest/pocket-dev-lab-release.apk'); break;
+      case 'open-apk': openUrl('https://github.com/abidsheraniabro-design/quantum-lab/releases/download/apk-latest/quantum-lab-release.apk'); break;
       case 'open-accessibility-settings': openNativeSettings('accessibility'); break;
       case 'open-developer-settings': openNativeSettings('developer'); break;
       case 'open-device-admin-settings': openNativeSettings('device-admin'); break;

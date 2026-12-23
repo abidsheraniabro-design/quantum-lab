@@ -95,7 +95,7 @@ PDL_TERM_TOKEN="$(openssl rand -hex 16)" node server/terminal-server.mjs
 
 | Artifact | Link |
 | --- | --- |
-| Signed release APK | https://github.com/abidsheraniabro-design/quantum-lab/releases/download/apk-latest/pocket-dev-lab-release.apk |
+| Signed release APK | https://github.com/abidsheraniabro-design/quantum-lab/releases/download/apk-latest/quantum-lab-release.apk |
 | Web app (PWA) | https://abidsheraniabro-design.github.io/quantum-lab/ |
 | Build runs | https://github.com/abidsheraniabro-design/quantum-lab/actions |
 

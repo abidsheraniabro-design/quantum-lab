@@ -28,10 +28,10 @@ test('SHA256SUMS.txt parsing and checksum verification', () => {
   const goodHash = 'a'.repeat(64);
   const otherHash = 'b'.repeat(64);
   const sums = updater.parseSha256Sums(
-    `${goodHash}  pocket-dev-lab-release.apk\n${otherHash} *dist/pocket-dev-lab-debug.apk\n`
+    `${goodHash}  quantum-lab-release.apk\n${otherHash} *dist/quantum-lab-debug.apk\n`
   );
-  assert.equal(sums.get('pocket-dev-lab-release.apk'), goodHash);
-  assert.equal(sums.get('pocket-dev-lab-debug.apk'), otherHash);
+  assert.equal(sums.get('quantum-lab-release.apk'), goodHash);
+  assert.equal(sums.get('quantum-lab-debug.apk'), otherHash);
 
   assert.equal(updater.verifyChecksum(goodHash, goodHash.toUpperCase()).ok, true);
   assert.equal(updater.verifyChecksum(goodHash, otherHash).ok, false);
@@ -57,13 +57,13 @@ test('release picker prefers highest semver tag and extracts APK + SHA256SUMS.tx
     {
       tag_name: 'apk-latest',
       html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
-      assets: [{ name: 'pocket-dev-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+      assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
     },
     {
       tag_name: 'v1.6.0',
       html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.6.0',
       assets: [
-        { name: 'pocket-dev-lab-release.apk', browser_download_url: 'https://example.com/1.6.0.apk', size: 200 },
+        { name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.6.0.apk', size: 200 },
         { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 90 }
       ]
     }
@@ -99,7 +99,7 @@ test('browser fallback path when the native updater bridge is unavailable', () =
     releaseInfo: {
       apkUrl: 'https://example.com/latest.apk',
       sha256SumsUrl: 'https://example.com/SHA256SUMS.txt',
-      apkName: 'pocket-dev-lab-release.apk',
+      apkName: 'quantum-lab-release.apk',
       releasePageUrl: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.6.0'
     }
   });
@@ -132,7 +132,7 @@ test('native flow downloads, verifies, then hands off to the in-place installer'
   const releaseInfo = {
     apkUrl: 'https://example.com/latest.apk',
     sha256SumsUrl: 'https://example.com/SHA256SUMS.txt',
-    apkName: 'pocket-dev-lab-release.apk',
+    apkName: 'quantum-lab-release.apk',
     releasePageUrl: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.6.0'
   };
   updater.machine.transition('available', { releaseInfo, latestVersion: '1.6.0' });

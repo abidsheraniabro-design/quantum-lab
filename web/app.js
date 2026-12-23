@@ -7,7 +7,7 @@
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
   const APP_VERSION = '1.5.6';
   const APP_VERSION_KEY = 'ql.app.version';
-  const IS_SHELL = /PocketDevLab\//.test(navigator.userAgent);
+  const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
   const TOOLS = [
     { id: 'apk', name: 'APK Builder', sub: 'Real Gradle APK/AAB via GitHub Actions', icon: 'cube', phase: 'live' },

@@ -82,9 +82,9 @@ jobs:
       - name: Collect APKs
         run: |
           mkdir -p dist
-          cp android/app/build/outputs/apk/debug/app-debug.apk dist/pocket-dev-lab-debug.apk
+          cp android/app/build/outputs/apk/debug/app-debug.apk dist/quantum-lab-debug.apk
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
-            cp android/app/build/outputs/apk/release/app-release.apk dist/pocket-dev-lab-release.apk
+            cp android/app/build/outputs/apk/release/app-release.apk dist/quantum-lab-release.apk
           fi
           cd dist
           sha256sum *.apk > SHA256SUMS.txt
@@ -94,7 +94,7 @@ jobs:
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
-          name: pocket-dev-lab-${{ github.run_number }}
+          name: quantum-lab-${{ github.run_number }}
           path: |
             dist/*.apk
             dist/SHA256SUMS.txt
@@ -109,10 +109,10 @@ jobs:
           if ! gh release view apk-latest >/dev/null 2>&1; then
             gh release create apk-latest \
               --title "Quantum Lab — latest APK" \
-              --notes "Built automatically from main by GitHub Actions. Install pocket-dev-lab-release.apk over older versions to update. The debug APK stays available only as a workflow artifact."
+              --notes "Built automatically from main by GitHub Actions. Install quantum-lab-release.apk over older versions to update. The debug APK stays available only as a workflow artifact."
           fi
-          if [ -f dist/pocket-dev-lab-release.apk ]; then
-            gh release upload apk-latest dist/pocket-dev-lab-release.apk dist/SHA256SUMS.txt --clobber
+          if [ -f dist/quantum-lab-release.apk ]; then
+            gh release upload apk-latest dist/quantum-lab-release.apk dist/SHA256SUMS.txt --clobber
           else
             echo "::warning::No signed release APK was built; the debug APK is kept as a workflow artifact only."
           fi
