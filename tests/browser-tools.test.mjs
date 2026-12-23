@@ -775,3 +775,20 @@ test('agents runTurn() runs a bounded tool loop and preserves file: fenced-block
   assert.equal(msg.toolEvents.length, 1);
   assert.equal(msg.toolEvents[0].status, 'done');
 });
+
+test('providers rank live models so a retired model auto-switches to a working one', () => {
+  const context = bootProviders();
+  const { PDLProviders } = context;
+  assert.equal(
+    PDLProviders.pickWorkingModel(['anthropic/claude-sonnet-4.5', 'deepseek/deepseek-chat:free'], 'anthropic/claude-sonnet-4'),
+    'deepseek/deepseek-chat:free'
+  );
+  assert.equal(PDLProviders.pickWorkingModel(['text-embedding-3-small', 'qwen/qwen3-coder:free'], ''), 'qwen/qwen3-coder:free');
+  assert.equal(PDLProviders.pickWorkingModel([], 'x'), '');
+  const ranked = PDLProviders.rankWorkingModels(
+    ['openai/gpt-4.1-mini', 'meta-llama/llama-4-maverick:free', 'qwen/qwen3-coder:free'],
+    'openai/gpt-4.1-mini',
+    2
+  );
+  assert.deepEqual([...ranked], ['meta-llama/llama-4-maverick:free', 'qwen/qwen3-coder:free']);
+});

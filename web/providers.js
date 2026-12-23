@@ -648,6 +648,30 @@
 
   /* ---------------- model discovery ---------------- */
 
+  // Rank likely-working chat models from a live provider list when the
+  // selected model is unavailable (e.g. an old OpenRouter model id).
+  function rankWorkingModels(liveIds, failedModel = '', limit = 3) {
+    const bad = /embed|rerank|tts|whisper|audio|moderation|guard|dall-e|stable-diffusion|image/i;
+    const ids = (Array.isArray(liveIds) ? liveIds : []).map(String).filter((id) => id && !bad.test(id));
+    if (!ids.length) return [];
+    const family = (id) => String(id).split('/').pop().split(':')[0].toLowerCase();
+    const failedFamily = family(failedModel);
+    const free = ids.filter((id) => /:free$/.test(id));
+    const pool = free.length ? free : ids;
+    const ranked = [];
+    const same = pool.find((id) => family(id) === failedFamily);
+    if (same) ranked.push(same);
+    for (const id of pool) {
+      if (ranked.length >= limit) break;
+      if (!ranked.includes(id)) ranked.push(id);
+    }
+    return ranked;
+  }
+
+  function pickWorkingModel(liveIds, failedModel = '') {
+    return rankWorkingModels(liveIds, failedModel, 1)[0] || '';
+  }
+
   async function listModels(providerId) {
     const state = getProviderState(providerId);
     if (!state) throw new Error('Unknown provider');
@@ -1624,6 +1648,8 @@
     signOutProvider,
     testConnection,
     listModels,
+    pickWorkingModel,
+    rankWorkingModels,
     complete,
     streamComplete,
     getChatModel,

@@ -323,14 +323,51 @@
       if (res.ok) {
         toast(`${st.name} connected (${res.latency}ms)`);
         closeSheet();
-      } else {
-        toast(`Failed: ${res.error}`);
-        btn.disabled = false;
-        btn.textContent = 'Test & Save';
-        const statusEl = $('#provConnStatus');
-        if (statusEl) statusEl.textContent = 'error: ' + res.error;
+        return;
       }
+
+      // The selected model may be retired. Fetch the provider's live model
+      // list and retry automatically instead of making the user guess.
+      const auto = await tryAutoModel(providerId, selectedModel, res.error);
+      if (auto.ok) {
+        toast(`Model unavailable — auto-switched to ${auto.model} (${auto.latency}ms)`);
+        closeSheet();
+        return;
+      }
+
+      toast(`Failed: ${res.error}`);
+      btn.disabled = false;
+      btn.textContent = 'Test & Save';
+      const statusEl = $('#provConnStatus');
+      if (statusEl) statusEl.textContent = 'error: ' + res.error;
     });
+
+    function refreshModelSelect(ids, selected) {
+      const sel = $('#provModelSelect');
+      if (!sel || !ids.length) return;
+      sel.innerHTML = ids.map((id) => `<option value="${esc(id)}" ${id === selected ? 'selected' : ''}>${esc(id)}</option>`).join('');
+    }
+
+    async function tryAutoModel(providerId, failedModel, errorText) {
+      if (!/model|serves|available|not found|404|invalid/i.test(String(errorText || ''))) return { ok: false };
+      let live = [];
+      try { live = await window.PDLProviders.listModels(providerId); } catch { return { ok: false }; }
+      if (!live.length) return { ok: false };
+      refreshModelSelect(live, '');
+      const candidates = window.PDLProviders.rankWorkingModels(live, failedModel, 3);
+      for (const candidate of candidates) {
+        const retry = await window.PDLProviders.testConnection(providerId, candidate);
+        if (retry.ok) {
+          window.PDLProviders.saveConfig(providerId, { customModel: candidate });
+          refreshModelSelect(live, candidate);
+          const custom = $('#provCustomModel');
+          if (custom) custom.value = '';
+          window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
+          return { ok: true, model: candidate, latency: retry.latency };
+        }
+      }
+      return { ok: false };
+    }
 
     $('#provClearKey')?.addEventListener('click', async () => {
       await window.PDLProviders.setApiKey(providerId, '');

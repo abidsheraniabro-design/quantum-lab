@@ -126,6 +126,11 @@ test('memory, model account options and leader mode are wired into the app', () 
   assert.match(agents, /Team Leader assigned you/);
   assert.match(agents, /leaderSummary/);
   assert.match(agents, /PDLMemory\?\.buildContext/);
+
+  const studios = text('web/ui-studios.js');
+  assert.match(studios, /async function tryAutoModel/);
+  assert.match(studios, /rankWorkingModels/);
+  assert.match(studios, /auto-switched/);
 });
 
 test('CLI install/sign-in setup flows stay wired', () => {
