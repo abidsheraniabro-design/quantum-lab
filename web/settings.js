@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.6';
+  const APP_VERSION = '1.5.7';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1116,6 +1116,8 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.7', 'FIX', 'Auto-switch to a working model', 'When a saved model id is retired (for example an old OpenRouter free slug), provider tests and chat requests now fetch the live model list, retry with a working chat model automatically, and save it for future messages. Errors about auth, quota or rate limits are never auto-switched.'],
+      ['1.5.7', 'NEW', 'Memory, model accounts & Leader mode', 'Persistent memory is injected into every chat and agent run (auto-captured summaries plus manual Remember and a Settings memory manager). Providers get On/Off, Log out and Switch account controls. A new Team Leader (Turbo) agent mode plans the request, divides tasks between the specialists and posts a final summary.'],
       ['1.5.6', 'NEW', 'Browser tools in AI chat & agents', 'Provider tool calling wires navigate, screenshot, click, type, readText, waitFor, back and close into chat and the four-agent team with session/per-URL approval gates, dangerous-scheme blocking, a 6-round tool loop, provider-shaped screenshot payloads, and visible tool/approval status.'],
       ['1.5.6', 'FIX', 'Updated Gemini model IDs', 'Replaced deprecated Gemini 2.x model IDs with current stable Gemini 3.x models: gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash and gemini-3.1-flash-lite. Updated provider catalogs, routing defaults, opencode.json and tests.'],
       ['1.5.5', 'NEW', 'Mobile optimization, local proxy & failover', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, CliBridge session wake-lock wiring, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow. Local OpenAI-compatible loopback proxy wired into Settings with vault token, native approval, running banner and stop button. Provider failover tests fixed and included in npm test; opencode.json import/export available in Settings.'],

@@ -672,6 +672,28 @@
     return rankWorkingModels(liveIds, failedModel, 1)[0] || '';
   }
 
+  // True when the provider rejected the request because the model id is
+  // retired/unavailable (but not because of auth, quota or rate limits).
+  function isModelUnavailableError(err) {
+    const msg = String(err?.message || err || '');
+    if (!msg) return false;
+    if (/401|403|auth|api key|credential|rate limit|quota|too many requests|insufficient/i.test(msg)) return false;
+    return /model|slug|serves|no longer|unavailable|not found|404/i.test(msg);
+  }
+
+  // Ask the provider for its live model list and switch to a working one.
+  async function autoSwitchModel(providerId, failedModel, err) {
+    if (!isModelUnavailableError(err)) return '';
+    let live = [];
+    try { live = await listModels(providerId); } catch { return ''; }
+    const candidate = pickWorkingModel(live, failedModel);
+    if (!candidate || candidate === failedModel) return '';
+    saveConfig(providerId, { customModel: candidate });
+    saveChatModel(providerId, candidate);
+    try { window.dispatchEvent(new CustomEvent('pdl:refresh-ai')); } catch { /* ignore */ }
+    return candidate;
+  }
+
   async function listModels(providerId) {
     const state = getProviderState(providerId);
     if (!state) throw new Error('Unknown provider');
@@ -1322,10 +1344,21 @@
         if (pid !== providerId) out.fallbackFrom = providerId;
         return out;
       } catch (err) {
-        if (pid === providerId) {
-          if (skipFallback) throw err;
-          primaryErr = err;
+        if (pid !== providerId) continue;
+        primaryErr = err;
+        // Retired model id: switch to a live model from the provider list and retry once.
+        const switched = await autoSwitchModel(providerId, model, err);
+        if (switched) {
+          try {
+            const out = await callSingleProvider({ providerId, model: switched, messages, system, maxTokens, temperature, tools });
+            if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
+            out.modelSwitchedFrom = model;
+            return out;
+          } catch (retryErr) {
+            if (retryErr && retryErr.name === 'AbortError') throw retryErr;
+          }
         }
+        if (skipFallback) throw err;
         // The provider failed (rate limit, CORS, HTTP error, or any thrown
         // error) — continue with the next provider in the failover order.
       }
@@ -1581,39 +1614,52 @@
   async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, skipFallback = false }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
-    for (const pid of order) {
-      // Buffer deltas from this provider; they are only emitted once the
-      // provider has succeeded, so a mid-stream failure can discard them.
+
+    // Buffer deltas from this provider; they are only emitted once the
+    // provider has succeeded, so a mid-stream failure can discard them.
+    const attempt = async (pid, useModel) => {
       const deltas = [];
-      let res;
+      const res = await streamSingleProvider({
+        providerId: pid,
+        model: useModel,
+        messages,
+        system,
+        maxTokens,
+        temperature,
+        tools,
+        onDelta: (delta, meta) => { if (delta) deltas.push({ delta, meta: meta || {} }); },
+        signal
+      });
+      return { res, deltas };
+    };
+
+    for (const pid of order) {
+      let outcome = null;
       try {
-        res = await streamSingleProvider({
-          providerId: pid,
-          model,
-          messages,
-          system,
-          maxTokens,
-          temperature,
-          tools,
-          onDelta: (delta, meta) => { if (delta) deltas.push({ delta, meta: meta || {} }); },
-          signal
-        });
+        outcome = await attempt(pid, model);
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;
-        if (pid === providerId) {
-          if (skipFallback) throw err;
-          primaryErr = err;
+        if (pid !== providerId) continue;
+        primaryErr = err;
+        // Retired model id: switch to a live model from the provider list and retry once.
+        const switched = await autoSwitchModel(providerId, model, err);
+        if (switched) {
+          try {
+            outcome = await attempt(pid, switched);
+            outcome.res.modelSwitchedFrom = model;
+          } catch (retryErr) {
+            if (retryErr && retryErr.name === 'AbortError') throw retryErr;
+            outcome = null;
+          }
         }
-        // The provider failed (rate limit, CORS, HTTP error, or any thrown
-        // error, including mid-stream read errors) — discard its deltas
-        // and try the next provider in the failover order.
-        continue;
+        if (!outcome && skipFallback) throw err;
       }
-      if (!Array.isArray(res.toolCalls)) res.toolCalls = [];
-      for (const d of deltas) {
+      if (!outcome) continue;
+      if (!Array.isArray(outcome.res.toolCalls)) outcome.res.toolCalls = [];
+      for (const d of outcome.deltas) {
         if (onDelta) onDelta(d.delta, d.meta);
       }
-      return res;
+      return outcome.res;
     }
     throw primaryErr || new Error(`No provider in the failover chain could stream for ${providerId}`);
   }

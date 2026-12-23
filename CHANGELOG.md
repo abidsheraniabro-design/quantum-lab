@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.5.7] — 2026-12-23
+
+### Added
+- Persistent memory (`web/memory.js`): a local memory store injected into every chat and agent system prompt. Chat turns are auto-captured as compact summaries (deduped, capped at 120 entries), AI replies get a **Remember** button, and Settings → Memory can add, delete, pin, clear and toggle auto-capture.
+- Provider account options (`web/providers.js`, `web/chat.js`, `web/settings.js`): `isEnabled` / `setEnabled` / `signOutProvider` plus On/Off, Log out, Switch account and Sign in controls in the model picker and in a new Settings → Models & Accounts section. Disabled providers are skipped for chat and agent routing.
+- Team Leader (Turbo) mode (`web/agents.js`): the leader plans the request, divides focused tasks between the specialists, injects each assignment into that agent's turn and posts a final summary. `parseLeaderPlan` is exported and tested.
+- `tests/memory.test.mjs` and leader/wiring checks in `tests/agent-setup.test.mjs`, included in `npm test`.
+
+### Fixed
+- Chat and provider requests auto-switch to a working model when the selected model id is retired: the live provider model list is fetched, chat-capable models are ranked (free routes first, same family preferred) and up to 3 candidates are retried. Auth, quota and rate-limit errors are never auto-switched. Adds `rankWorkingModels` / `pickWorkingModel` helpers with tests.
+
+### Changed
+- Bumped version strings to 1.5.7 across `package.json`, `android/app/build.gradle`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/index.html`, `web/updater.js`, `MainActivity.java` and `AppUpdater.java`.
+
 ## [1.5.6] — 2026-12-23
 
 ### Added

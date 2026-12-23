@@ -2,9 +2,9 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.5.6 released)
+## Current status (v1.5.7)
 
-> v1.5.6 is merged to `main` and shipped: GitHub release `v1.5.6` (signed APK + SHA256SUMS.txt) plus the rolling `apk-latest` release. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.5.7 is the current version on `main`: persistent memory, model account options, Leader (Turbo) team mode and automatic model switching. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
 
 ### Mobile shell layout & keyboard anchoring (v1.5.6)
 - **Pinned shell** — `web/styles.css` makes `html`/`body`/`.app` a fixed `100dvh` non-scrolling flex column. The top bar (`.topbar`) and bottom tab bar (`.tabbar`) are non-shrinking flex items; `main#main` is the only vertical scroll container. `web/app.js` `setView()` now resets `main#main` scroll instead of the window.

@@ -792,3 +792,37 @@ test('providers rank live models so a retired model auto-switches to a working o
   );
   assert.deepEqual([...ranked], ['meta-llama/llama-4-maverick:free', 'qwen/qwen3-coder:free']);
 });
+
+test('complete() auto-switches to a live model when the provider retires the selected one', async () => {
+  const calls = [];
+  const httpFetchImpl = async (url, opts) => {
+    calls.push(String(url));
+    if (String(url).includes('/models')) {
+      return { ok: true, status: 200, body: JSON.stringify({ data: [{ id: 'new/model:free' }, { id: 'other/model:free' }] }) };
+    }
+    const model = JSON.parse(opts.body).model;
+    if (model === 'old/retired') {
+      return { ok: false, status: 404, body: JSON.stringify({ error: { message: 'This model is unavailable. Use this slug instead: new/model' } }) };
+    }
+    return { ok: true, status: 200, body: JSON.stringify({ choices: [{ message: { content: `OK from ${model}` } }], usage: { prompt_tokens: 3, completion_tokens: 2 } }) };
+  };
+  const context = bootProviders({ httpFetchImpl });
+  const out = await context.PDLProviders.complete({
+    providerId: 'openrouter',
+    model: 'old/retired',
+    messages: [{ role: 'user', content: 'hi' }],
+    skipFallback: true
+  });
+  assert.equal(out.model, 'new/model:free');
+  assert.equal(out.modelSwitchedFrom, 'old/retired');
+  assert.match(out.text, /OK from new\/model:free/);
+  assert.equal(context.PDLProviders.getChatModel().model, 'new/model:free');
+  assert.ok(calls.some((u) => u.includes('/models')), 'live model list was fetched');
+
+  // Auth/quota errors must NOT trigger a model switch.
+  const authContext = bootProviders({ httpFetchImpl: async () => ({ ok: false, status: 401, body: JSON.stringify({ error: { message: 'Invalid API key' } }) }) });
+  await assert.rejects(
+    () => authContext.PDLProviders.complete({ providerId: 'openrouter', model: 'm', messages: [{ role: 'user', content: 'hi' }], skipFallback: true }),
+    /Invalid API key/
+  );
+});

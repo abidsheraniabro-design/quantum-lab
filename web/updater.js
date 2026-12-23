@@ -144,7 +144,7 @@
     };
   }
 
-  function createUpdateStateMachine(initialVersion = '1.5.6') {
+  function createUpdateStateMachine(initialVersion = '1.5.7') {
     const state = {
       // idle | checking | up_to_date | available | needs_permission | downloading | verifying |
       // ready_to_install | installing | installed | key_mismatch | browser_fallback | error
@@ -181,7 +181,7 @@
     };
   }
 
-  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.6');
+  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.7');
 
   function lastReleasePageUrl() {
     return machine.state().releasePageUrl || FALLBACK_RELEASE_URL;

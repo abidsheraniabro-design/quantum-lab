@@ -426,12 +426,15 @@
       : '';
     const stopped = message.stopped ? '<span class="ai-stopped">stopped</span>' : '';
     const modelName = message.provider ? `${providerLabel(message.provider)} · ${message.model || ''}` : '';
+    const switchedNote = message.modelSwitchedFrom
+      ? `<span class="harness-tag" style="margin-left:6px" title="Was ${esc(message.modelSwitchedFrom)}">auto-switched</span>`
+      : '';
 
     return `
       <div class="ai-msg assistant" data-mid="${esc(message.id)}"${message.streaming ? ' data-streaming="1"' : ''}>
         <div class="ai-msg-head">
           <span class="ai-avatar">AI</span>
-          <span class="ai-model">${esc(modelName)}</span>
+          <span class="ai-model">${esc(modelName)}${switchedNote}</span>
         </div>
         ${tools}
         ${reasoning}
@@ -736,6 +739,10 @@
         if (result) {
           if (result.reasoning && !assistant.reasoning) assistant.reasoning = result.reasoning;
           if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
+          if (result.modelSwitchedFrom) {
+            assistant.modelSwitchedFrom = result.modelSwitchedFrom;
+            if (result.model) assistant.model = result.model;
+          }
           if (result.text && assistant.text === textBeforeRound) {
             if (assistant.text) assistant.text += '\n\n';
             assistant.text += result.text;

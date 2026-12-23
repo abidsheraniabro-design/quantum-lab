@@ -461,7 +461,7 @@ public class MainActivity extends Activity {
                 obj.put("sdkInt", Build.VERSION.SDK_INT);
                 obj.put("release", Build.VERSION.RELEASE);
                 obj.put("model", Build.MODEL);
-                obj.put("versionName", "1.5.6");
+                obj.put("versionName", "1.5.7");
                 obj.put("keystore", "AndroidKeyStore-AES256-GCM");
                 return obj.toString();
             } catch (Exception e) {
