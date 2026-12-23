@@ -1595,6 +1595,7 @@
     getFailoverOrder,
     getProviderMeta,
     getProviderState,
+    isConfigured: (providerId) => !!loadConfigs()[providerId]?.connected,
     saveConfig,
     setApiKey,
     getApiKey,

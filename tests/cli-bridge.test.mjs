@@ -3,7 +3,8 @@ import assert from 'node:assert/strict';
 import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
-import { CliBridge, normalizeCliLine } from '../server/cli-bridge.mjs';
+import { CliBridge, normalizeCliLine, detectSignedIn, resolveAuthPaths } from '../server/cli-bridge.mjs';
+import { getAdapter } from '../server/cli-adapter.mjs';
 
 function makeFakeCliScript(dir, name, body) {
   const file = path.join(dir, name);
@@ -198,4 +199,62 @@ test('normalizeCliLine maps Claude stream-json events into strict bridge schema'
   const done = normalizeCliLine({ type: 'result', result: 'ok', is_error: false }, 'r1');
   assert.equal(done[0].event, 'done');
   assert.equal(done[0].text, 'ok');
+});
+
+test('CliBridge.state reports installed/signedIn without throwing for a missing CLI', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-bridge-state-'));
+  const fakeCli = makeFakeCliScript(tmpDir, 'fake-cli.mjs', `
+    if (process.argv.includes('--version')) { console.log('fake-cli 9.9.9'); process.exit(0); }
+    process.exit(0);
+  `);
+  const home = path.join(tmpDir, 'home');
+  fs.mkdirSync(path.join(home, '.codex'), { recursive: true });
+  const bridge = new CliBridge({ workspaceRoot: tmpDir, home });
+  try {
+    // Missing CLI: state object, never a thrown BINARY_NOT_FOUND.
+    const missing = await bridge.state('claude-cli', { overridePath: path.join(tmpDir, 'does-not-exist') });
+    assert.deepEqual(missing, {
+      cliId: 'claude-cli',
+      id: 'claude-cli',
+      name: 'Claude Code',
+      installed: false,
+      signedIn: false,
+      version: '',
+      path: ''
+    });
+
+    // Installed but signed out (no auth file yet).
+    const installed = await bridge.state('codex-cli', { overridePath: fakeCli });
+    assert.equal(installed.installed, true);
+    assert.equal(installed.version, 'fake-cli 9.9.9');
+    assert.equal(installed.path, fs.realpathSync(fakeCli));
+    assert.equal(installed.signedIn, false);
+
+    // Auth file appears -> signedIn flips to true.
+    fs.writeFileSync(path.join(home, '.codex', 'auth.json'), '{"token":"t"}');
+    const signedIn = await bridge.state('codex-cli', { overridePath: fakeCli });
+    assert.equal(signedIn.installed, true);
+    assert.equal(signedIn.signedIn, true);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('detectSignedIn checks adapter auth files relative to HOME', () => {
+  const tmpHome = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-auth-home-'));
+  try {
+    const adapter = getAdapter('claude-cli');
+    assert.deepEqual(resolveAuthPaths(adapter, tmpHome), [
+      path.join(tmpHome, '.claude/.credentials.json'),
+      path.join(tmpHome, '.claude.json')
+    ]);
+    assert.equal(detectSignedIn(adapter, tmpHome), false);
+    fs.mkdirSync(path.join(tmpHome, '.claude'), { recursive: true });
+    fs.writeFileSync(path.join(tmpHome, '.claude/.credentials.json'), '{}');
+    assert.equal(detectSignedIn(adapter, tmpHome), true);
+    // No HOME -> cannot detect, never throws.
+    assert.equal(detectSignedIn(adapter, ''), false);
+  } finally {
+    fs.rmSync(tmpHome, { recursive: true, force: true });
+  }
 });

@@ -444,6 +444,7 @@ public final class LinuxManager {
             json.put("claudeAuthed", hasNonEmptyFile(rootfs, "root/.claude/.credentials.json")
                     || hasNonEmptyFile(rootfs, "root/.claude.json"));
             json.put("opencodeCli", hasAnyFile(rootfs, "usr/local/bin/opencode", "root/.npm-global/bin/opencode", "root/.opencode/bin/opencode"));
+            json.put("agyCli", hasAnyFile(rootfs, "usr/local/bin/agy", "root/.local/bin/agy", "root/.npm-global/bin/agy"));
         } catch (Exception e) {
             try { json.put("error", friendly(e)); } catch (Exception ignored) { }
         }

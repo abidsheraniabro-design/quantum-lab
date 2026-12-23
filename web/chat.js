@@ -420,7 +420,9 @@
       : '';
     const tools = toolEventsHtml(message.toolEvents);
     const error = message.error
-      ? `<div class="ai-error">${esc(String(message.error).slice(0, 700))}</div>`
+      ? `<div class="ai-error">${esc(String(message.error).slice(0, 700))}${message.setupCli
+          ? `<button type="button" class="btn primary sm" data-setup-cli="${esc(message.setupCli)}" style="margin-top:8px">Set up ${esc(message.setupName || 'CLI')}</button>`
+          : ''}</div>`
       : '';
     const stopped = message.stopped ? '<span class="ai-stopped">stopped</span>' : '';
     const modelName = message.provider ? `${providerLabel(message.provider)} · ${message.model || ''}` : '';
@@ -852,7 +854,12 @@
         finishStream(session, assistant, { stopped: true });
         return { ok: false, error: 'Stopped.' };
       }
-      assistant.error = error?.message || 'Request failed. Check the key, model, and network.';
+      const raw = error?.message || 'Request failed. Check the key, model, and network.';
+      assistant.error = window.PDLCliBridge?.sanitizeCliError?.(raw) || raw;
+      if (error?.setupRequired) {
+        assistant.setupCli = error.cliId || '';
+        assistant.setupName = error.cliName || 'CLI';
+      }
       finishStream(session, assistant, {});
       return { ok: false, error: assistant.error };
     }
@@ -1424,6 +1431,13 @@
       }
       const regen = event.target.closest('[data-regen]');
       if (regen) { regenerate(regen.dataset.regen); return; }
+      const setup = event.target.closest('[data-setup-cli]');
+      if (setup) {
+        const cliId = setup.dataset.setupCli;
+        if (window.QLHarnesses?.signInHarness) window.QLHarnesses.signInHarness(cliId);
+        else window.QLHarnesses?.openHarnessesSheet?.();
+        return;
+      }
       const run = event.target.closest('[data-run-code]');
       if (run) {
         const block = run.closest('.md-code');

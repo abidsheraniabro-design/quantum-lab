@@ -57,6 +57,34 @@
     return String(getSettings().paths[cliId] || '').trim();
   }
 
+  // Raw spawn errors like "/usr/bin/env: 'claude': No such file or directory"
+  // must never reach the user. Route them to the install/sign-in UI instead.
+  function isMissingCliError(err) {
+    const code = String(err?.code || '');
+    const msg = String(err?.message || '');
+    return code === 'BINARY_NOT_FOUND'
+      || code === 'CLI_NOT_INSTALLED'
+      || /ENOENT|No such file or directory|was not found on PATH|not found/i.test(msg);
+  }
+
+  function friendlySetupError(cliId, err) {
+    if (!isMissingCliError(err)) return err;
+    const def = CLI_META[cliId] || { name: cliId };
+    const friendly = new Error(`${def.name} is not installed. Tap "Set up ${def.name}" to install and sign in.`);
+    friendly.code = 'CLI_NOT_INSTALLED';
+    friendly.setupRequired = true;
+    friendly.cliId = cliId;
+    friendly.cliName = def.name;
+    return friendly;
+  }
+
+  function sanitizeCliError(text) {
+    const raw = String(text || '');
+    if (!/\/usr\/bin\/env|ENOENT|No such file or directory/.test(raw)) return raw;
+    const cli = (Object.values(CLI_META).find((m) => raw.includes(`'${m.bin}'`) || raw.includes(`"${m.bin}"`)) || {}).name || 'The coding CLI';
+    return `${cli} is not installed. Open AI Logins & Browser Auth to install and sign in.`;
+  }
+
   function setOverridePath(cliId, binPath) {
     const clean = String(binPath || '').trim();
     if (/[\x00-\x1f\x7f"']/.test(clean)) {
@@ -309,20 +337,55 @@
     if (hasNativeBridge()) {
       const raw = window.PDLNative.linuxDiscoverCli(cliId, def.bin, overridePath);
       const parsed = JSON.parse(raw || '{}');
-      if (!parsed.ok) throw new Error(parsed.error || `${def.name} not found`);
+      if (!parsed.ok) throw friendlySetupError(cliId, new Error(parsed.error || `${def.name} not found`));
       const info = { ...parsed, name: def.name, transport: 'native-proot' };
       runtime.discovered.set(cliId, info);
       return info;
     }
 
     if (hasWsBridge()) {
-      const info = await wsRequest({ type: 'cli.discover', cliId, overridePath }, { timeoutMs: 10000 });
-      const enriched = { ...info, name: def.name, transport: 'websocket' };
-      runtime.discovered.set(cliId, enriched);
-      return enriched;
+      try {
+        const info = await wsRequest({ type: 'cli.discover', cliId, overridePath }, { timeoutMs: 10000 });
+        const enriched = { ...info, name: def.name, transport: 'websocket' };
+        runtime.discovered.set(cliId, enriched);
+        return enriched;
+      } catch (err) {
+        throw friendlySetupError(cliId, err);
+      }
     }
 
     throw new Error('No CLI bridge transport available (requires Android APK or connected WebSocket server).');
+  }
+
+  // Per-CLI setup state for settings/chat UI (never throws for a missing CLI).
+  async function getState(cliId) {
+    const def = CLI_META[cliId];
+    if (!def) throw new Error(`Unknown CLI: ${cliId}`);
+    let connected = false;
+    try {
+      connected = !!window.PDLProviders?.getProviderState?.(cliId)?.connected;
+    } catch { /* ignore */ }
+    const base = {
+      cliId,
+      id: cliId,
+      name: def.name,
+      installed: false,
+      signedIn: connected,
+      version: '',
+      path: '',
+      state: 'not-installed'
+    };
+    const cached = runtime.discovered.get(cliId);
+    if (cached) {
+      return { ...base, installed: true, version: cached.version || '', path: cached.path || '', state: connected ? 'ready' : 'signed-out' };
+    }
+    try {
+      const info = await discover(cliId);
+      return { ...base, installed: true, version: info.version || '', path: info.path || '', state: connected ? 'ready' : 'signed-out' };
+    } catch (err) {
+      if (err?.setupRequired) return base;
+      throw err;
+    }
   }
 
   async function sendPrompt({ cliId, prompt, model = '', onDelta = null, onToolCall = null, signal = null, timeoutMs = 180000 }) {
@@ -450,6 +513,8 @@
     getOverridePath,
     setOverridePath,
     discover,
+    getState,
+    sanitizeCliError,
     sendPrompt,
     stopSession,
     getCachedDiscovery: (cliId) => runtime.discovered.get(cliId) || null

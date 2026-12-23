@@ -139,12 +139,36 @@ function findExecutable(bin, searchPath, workspaceRoot) {
   return null;
 }
 
+/**
+ * Absolute candidate auth-file paths for an adapter (e.g. ~/.codex/auth.json).
+ * Used by CliBridge.state() to report signed-in status without spawning.
+ */
+export function resolveAuthPaths(adapter, home = process.env.HOME || '') {
+  const base = String(home || '').trim();
+  if (!base) return [];
+  return (adapter?.authFiles || []).map((rel) => path.join(base, rel));
+}
+
+/**
+ * True when at least one of the adapter's auth files exists on disk.
+ */
+export function detectSignedIn(adapter, home = process.env.HOME || '') {
+  return resolveAuthPaths(adapter, home).some((file) => {
+    try {
+      return fs.statSync(file).isFile();
+    } catch {
+      return false;
+    }
+  });
+}
+
 export class CliBridge {
-  constructor({ workspaceRoot = process.cwd(), env = {}, discoveryTimeoutMs = 15000, logger = null } = {}) {
+  constructor({ workspaceRoot = process.cwd(), env = {}, discoveryTimeoutMs = 15000, logger = null, home = process.env.HOME || '' } = {}) {
     this.workspaceRoot = path.resolve(workspaceRoot);
     this.extraEnv = env || {};
     this.discoveryTimeoutMs = discoveryTimeoutMs;
     this.logger = logger;
+    this.home = home;
     /** @type {Map<string, object>} */
     this.sessions = new Map();
     /** @type {Map<string, { path: string, version: string }>} */
@@ -228,6 +252,34 @@ export class CliBridge {
     };
     this.discoveries.set(cliId, info);
     return info;
+  }
+
+  /**
+   * Non-throwing per-CLI setup state for the install/sign-in UI:
+   * { cliId, name, installed, signedIn, version, path }.
+   * Never spawns the CLI prompt process; only --version discovery.
+   */
+  async state(cliId, { overridePath = '', timeoutMs = this.discoveryTimeoutMs } = {}) {
+    const adapter = getAdapter(cliId);
+    const result = {
+      cliId,
+      id: cliId,
+      name: adapter.name,
+      installed: false,
+      signedIn: false,
+      version: '',
+      path: ''
+    };
+    try {
+      const info = await this.discover(cliId, { overridePath, timeoutMs });
+      result.installed = true;
+      result.version = info.version || '';
+      result.path = info.path || '';
+    } catch {
+      return result;
+    }
+    result.signedIn = detectSignedIn(adapter, this.home);
+    return result;
   }
 
   confirmBinary(cliId, binPath, version) {

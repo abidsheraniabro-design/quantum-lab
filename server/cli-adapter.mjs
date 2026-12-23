@@ -51,6 +51,7 @@ const ADAPTER_DEFINITIONS = {
     verified: 'verified against CLI --help',
     verifiedVersion: 'Claude Code 2.1.329',
     flags: ['--print', '--input-format=stream-json', '--output-format=stream-json', '--verbose'],
+    authFiles: ['.claude/.credentials.json', '.claude.json'],
     notes: 'Flags verified against claude --help. Long-lived multi-turn process lifetime is runtime-unverified.'
   },
   codex: {
@@ -65,6 +66,7 @@ const ADAPTER_DEFINITIONS = {
     verified: 'verified against CLI --help',
     verifiedVersion: 'codex-cli 0.170.0',
     flags: ['exec', '--json', '-m', '<model>', '-'],
+    authFiles: ['.codex/auth.json'],
     notes: 'codex exec --json verified per-prompt. codex --help lists experimental app-server/exec-server, but no standard long-lived stdio JSON bridge is verified; per-prompt is the only supported option here.'
   },
   opencode: {
@@ -79,6 +81,7 @@ const ADAPTER_DEFINITIONS = {
     verified: 'verified against CLI --help',
     verifiedVersion: 'opencode 2.5.1',
     flags: ['run', '--format', 'json', '-m', '<model>', '<prompt>'],
+    authFiles: ['.local/share/opencode/auth.json', '.config/opencode/auth.json'],
     notes: 'opencode run --format json verified per-prompt. opencode has --standalone/--server and ACP server modes, but no stdio JSON bridge is implemented/verified here; per-prompt is the only supported option.'
   },
   gemini: {
@@ -93,6 +96,7 @@ const ADAPTER_DEFINITIONS = {
     verified: 'unverified',
     verifiedVersion: '',
     flags: ['-m', '<model>', '-p', '<prompt>'],
+    authFiles: ['.gemini/oauth_creds.json'],
     notes: 'gemini binary is not installed in this environment; per-prompt -p invocation is assumed, no server mode verified.'
   }
 };

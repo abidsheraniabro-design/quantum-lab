@@ -817,6 +817,24 @@
     `;
   }
 
+  function sectionAgentClis() {
+    const rows = (() => { try { return window.QLHarnesses?.getHarnessStates?.() || []; } catch { return []; } })();
+    const label = { 'not-installed': 'Not installed', installing: 'Installing…', 'signed-out': 'Signed out', ready: 'Ready' };
+    const statusClass = (state) => state === 'ready' ? 'ok' : state === 'installing' ? 'busy' : 'bad';
+    return `
+      <p class="set-lede">Install and sign in to coding CLIs inside the on-device Ubuntu environment. The app runs the official installer and browser login for you.</p>
+      ${card('Agent CLIs', rows.map((r) => `
+        <div class="set-list-item">
+          <span class="settings-row-main">
+            <strong>${esc(r.name)}</strong>
+            <small><span class="status ${statusClass(r.state)}"><span class="dot"></span><span>${esc(label[r.state] || r.state)}</span></span></small>
+          </span>
+          <button type="button" class="btn ghost sm" data-set-action="open-harnesses">${r.state === 'ready' ? 'Manage' : 'Set up'}</button>
+        </div>`).join('') || '<p class="set-hint">Open AI Logins &amp; Browser Auth to set up CLIs.</p>')}
+      ${note('Install runs the official package or installer inside PRoot; Sign in opens the CLI browser login and flips the state to Ready automatically. Raw spawn errors are never shown.')}
+    `;
+  }
+
   function engineSection({ title, lede, providerId, cliProviderId, harness = false, memory = false }) {
     const ps = providerStatus(providerId);
     const cli = cliProviderId ? providerStatus(cliProviderId) : null;
@@ -1121,6 +1139,7 @@
     { id: 'android-automation', title: 'Android Automation', subtitle: 'Accessibility control for agents', icon: 'tools', group: 'Connectivity', render: sectionAndroidAutomation, badge: () => 'Unavailable' },
 
     { id: 'agents', title: 'Agents', subtitle: 'Run one agent engine or several', icon: 'agents', group: 'Agents & models', render: sectionAgents, badge: () => `${Object.values(prefs.agents.enabled).filter(Boolean).length}/4` },
+    { id: 'agent-clis', title: 'Agent CLIs', subtitle: 'Install, sign in and check coding CLIs', icon: 'terminal', group: 'Agents & models', render: sectionAgentClis, badge: () => 'In-app setup' },
     { id: 'antigravity', title: 'Antigravity', subtitle: 'CLI, MCP, skills and permissions', icon: 'rocket', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity', lede: 'Google DeepMind agent backend. Quantum Lab exposes the Antigravity provider route and real API calls.', providerId: 'antigravity', cliProviderId: 'gemini-cli', harness: true }), badge: () => providerStatus('antigravity').connected ? 'Connected' : 'Not connected' },
     { id: 'agy-cli', title: 'Antigravity CLI', subtitle: 'agy version and install', icon: 'code', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity CLI', lede: 'Run the agy CLI on this device or a server. The CLI binary is not shipped in this APK.', providerId: 'gemini-cli', harness: true }), badge: () => 'No binary' },
     { id: 'claude', title: 'Claude Code', subtitle: 'Account, models, permissions & memory', icon: 'key', group: 'Agents & models', render: () => engineSection({ title: 'Claude Code', lede: 'Configure the Anthropic-compatible Claude route. The provider sheet stores your own key in the vault.', providerId: 'claude-cli', harness: true, memory: true }), badge: () => providerStatus('claude-cli').connected ? 'Connected' : 'Not connected' },

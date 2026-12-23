@@ -30,6 +30,7 @@
       authFlag: 'codexAuthed',
       fallbackProvider: null,
       accent: 'violet',
+      codeLogin: true,
       authHint: 'Authenticates with OpenAI / ChatGPT in the browser via device OAuth.'
     },
     {
@@ -43,6 +44,7 @@
       authFlag: 'claudeAuthed',
       fallbackProvider: null,
       accent: 'amber',
+      codeLogin: true,
       authHint: 'Authenticates with Anthropic Claude in the browser.'
     },
     {
@@ -57,12 +59,28 @@
       fallbackProvider: 'opencode',
       accent: 'green',
       authHint: 'Open-source coding CLI inside your on-device Ubuntu environment.'
+    },
+    {
+      id: 'agy-cli',
+      name: 'Antigravity',
+      badge: 'CLI · Google',
+      plan: 'Google account',
+      pkg: '',
+      bin: 'agy',
+      envFlag: 'agyCli',
+      authFlag: 'agyAuthed',
+      fallbackProvider: null,
+      accent: 'blue',
+      installUrl: 'https://antigravity.google/cli/install.sh',
+      codeLogin: true,
+      authHint: 'Signs in with your Google account. The official installer runs inside the on-device Ubuntu environment.'
     }
   ];
 
   const runtime = {
     awaitingGitHubTokenUntil: 0,
     activeAuthStream: null,
+    activeAuthId: '',
     activeEnvInstall: false,
     lastLog: ''
   };
@@ -241,6 +259,56 @@
     return codexMatch ? codexMatch[1] : '';
   }
 
+  // Per-CLI setup state shown in Settings and the AI Logins sheet:
+  // not-installed | installing | signed-out | ready
+  const HARNESS_STATE_LABEL = {
+    'not-installed': 'Not installed',
+    installing: 'Installing…',
+    'signed-out': 'Signed out',
+    ready: 'Ready'
+  };
+
+  function harnessState(meta, env) {
+    if (runtime.activeAuthId === meta.id) return 'installing';
+    const installed = !!env?.[meta.envFlag];
+    const signedIn = !!env?.[meta.authFlag] || isHarnessConfigured(meta.id);
+    if (!installed) return 'not-installed';
+    return signedIn ? 'ready' : 'signed-out';
+  }
+
+  function isHarnessConfigured(harnessId) {
+    try {
+      return !!window.PDLProviders?.isConfigured?.(harnessId);
+    } catch {
+      return false;
+    }
+  }
+
+  function getHarnessStates() {
+    const env = getEnvStatus();
+    return HARNESS_META.map((h) => ({
+      id: h.id,
+      name: h.name,
+      state: harnessState(h, env),
+      label: HARNESS_STATE_LABEL[harnessState(h, env)] || harnessState(h, env)
+    }));
+  }
+
+  // Never show raw spawn errors such as
+  // "/usr/bin/env: 'claude': No such file or directory" to the user.
+  function isRawSpawnError(text) {
+    return /\/usr\/bin\/env|No such file or directory|ENOENT/i.test(String(text || ''));
+  }
+
+  function setupRequiredError(meta, code = 'CLI_NOT_INSTALLED') {
+    const err = new Error(`${meta.name} is not set up. Install and sign in from AI Logins & Browser Auth.`);
+    err.code = code;
+    err.setupRequired = true;
+    err.cliId = meta.id;
+    err.cliName = meta.name;
+    return err;
+  }
+
   async function ensureUbuntuReady(onStatus) {
     const nat = native();
     if (!nat) throw new Error('Complete Ubuntu environment is only available in the Android APK.');
@@ -353,6 +421,15 @@
         <button type="button" class="btn ghost" id="qlAuthCancelBtn">Cancel</button>
         ${meta.id === 'gemini-cli' ? '<button type="button" class="btn ghost" id="qlAuthAiStudioBtn">Quick AI Studio Key</button>' : ''}
       </div>
+      ${meta.codeLogin ? `
+      <details style="margin-top:10px">
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Use a code instead</summary>
+        <div class="field" style="margin-top:8px">
+          <label for="qlAuthCodeInput">Paste the code from the browser page</label>
+          <input id="qlAuthCodeInput" placeholder="code#state" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </div>
+        <button type="button" class="btn ghost sm" id="qlAuthCodeBtn">Submit code</button>
+      </details>` : ''}
       ${gmail.connected ? `<p class="fine">Detected device Gmail: <strong>${esc(gmail.email)}</strong></p>` : ''}
     `);
 
@@ -406,7 +483,53 @@
       window.PDLShell?.closeSheet?.();
     });
 
+    const markReady = () => {
+      window.PDLProviders.saveConfig(meta.id, { connected: true, lastTestedAt: Date.now(), lastError: '' });
+      const st = window.PDLProviders.getProviderState(meta.id);
+      if (st?.models?.[0]?.id) {
+        window.PDLProviders.saveChatModel(meta.id, st.models[0].id);
+      }
+      if (barEl) barEl.style.width = '100%';
+      if (statusEl) statusEl.textContent = `${meta.name} authenticated and Ready!`;
+      toast(`${meta.name} is Ready!`);
+      window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
+      window.dispatchEvent(new CustomEvent('pdl:refresh-profile'));
+      setTimeout(() => {
+        if ($('#qlAuthStatus')) openHarnessesSheet();
+      }, 800);
+    };
+
+    const runAuthStream = async (argv, { env = {}, timeoutMs = 600000, stdinText = null } = {}) => {
+      const stream = streamArgv(argv, { onChunk: handleChunk, timeoutMs, env, stdinText });
+      runtime.activeAuthStream = stream;
+      try {
+        return await stream;
+      } finally {
+        if (runtime.activeAuthStream === stream) runtime.activeAuthStream = null;
+      }
+    };
+
+    $('#qlAuthCodeBtn')?.addEventListener('click', async () => {
+      const code = String($('#qlAuthCodeInput')?.value || '').trim();
+      if (!code) { toast('Paste the code from the browser first'); return; }
+      runtime.activeAuthStream?.cancel?.();
+      runtime.activeAuthId = meta.id;
+      if (statusEl) statusEl.textContent = 'Verifying code…';
+      try {
+        const bin = assertSafeArg(meta.bin, 'binary', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        const res = await runAuthStream([bin, 'login'], { stdinText: `${code}\n`, timeoutMs: 600000 });
+        if (res.code === 0) markReady();
+        else if (statusEl) statusEl.textContent = `Code login exited with ${res.code}. Check the log above.`;
+      } catch (err) {
+        if (statusEl) statusEl.textContent = err?.message || 'Code login failed';
+        appendLog(`\nError: ${err?.message || err}\n`);
+      } finally {
+        if (runtime.activeAuthId === meta.id) runtime.activeAuthId = '';
+      }
+    });
+
     (async () => {
+      runtime.activeAuthId = meta.id;
       try {
         await ensureUbuntuReady((msg, pct) => {
           if (statusEl) statusEl.textContent = msg;
@@ -417,16 +540,6 @@
         if (barEl) barEl.style.width = '45%';
 
         const bin = assertSafeArg(meta.bin, 'binary', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
-        const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
-        const runAuthStream = async (argv, { env = {}, timeoutMs = 600000, stdinText = null } = {}) => {
-          const stream = streamArgv(argv, { onChunk: handleChunk, timeoutMs, env, stdinText });
-          runtime.activeAuthStream = stream;
-          try {
-            return await stream;
-          } finally {
-            if (runtime.activeAuthStream === stream) runtime.activeAuthStream = null;
-          }
-        };
         const runFirstSuccess = async (steps) => {
           let last = null;
           for (const step of steps) {
@@ -436,17 +549,26 @@
           return last;
         };
 
-        const prep = await runAuthStream(['mkdir', '-p', '/root/.npm-global', '/root/.config', '/root/.gemini', '/root/.codex', '/root/.claude']);
-        if (prep.code !== 0) throw new Error(`Could not prepare workspace folders (exit ${prep.code})`);
-        const npmCfg = await runAuthStream(['npm', 'config', 'set', 'prefix', '/root/.npm-global']);
-        if (npmCfg.code !== 0) throw new Error(`Could not configure npm prefix (exit ${npmCfg.code})`);
         let installed = false;
         try {
           installed = (await runArgvChecked([bin, '--version'], { timeoutMs: 20000 })).code === 0;
         } catch { installed = false; }
         if (!installed) {
-          const installRes = await runAuthStream(['npm', 'install', '-g', pkg]);
-          if (installRes.code !== 0) throw new Error(`${meta.name} installation failed (exit ${installRes.code}).`);
+          if (meta.installUrl) {
+            const scriptPath = '/root/.ql-cli-install.sh';
+            const dl = await runAuthStream(['curl', '-fsSL', '-o', scriptPath, meta.installUrl]);
+            if (dl.code !== 0) throw new Error(`${meta.name} installer download failed (exit ${dl.code}).`);
+            const run = await runAuthStream(['bash', scriptPath]);
+            if (run.code !== 0) throw new Error(`${meta.name} installation failed (exit ${run.code}).`);
+          } else if (meta.pkg) {
+            const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+            const prep = await runAuthStream(['mkdir', '-p', '/root/.npm-global', '/root/.config', '/root/.gemini', '/root/.codex', '/root/.claude']);
+            if (prep.code !== 0) throw new Error(`Could not prepare workspace folders (exit ${prep.code})`);
+            const npmCfg = await runAuthStream(['npm', 'config', 'set', 'prefix', '/root/.npm-global']);
+            if (npmCfg.code !== 0) throw new Error(`Could not configure npm prefix (exit ${npmCfg.code})`);
+            const installRes = await runAuthStream(['npm', 'install', '-g', pkg]);
+            if (installRes.code !== 0) throw new Error(`${meta.name} installation failed (exit ${installRes.code}).`);
+          }
         }
 
         let result;
@@ -467,6 +589,8 @@
             { argv: [bin, 'setup-token'], env: { BROWSER: 'echo', NO_BROWSER: 'true' } },
             { argv: [bin, 'login'], env: { BROWSER: 'echo' } }
           ]);
+        } else if (meta.id === 'agy-cli') {
+          result = await runAuthStream([bin, 'login']);
         } else {
           result = await runAuthStream([bin, '--version']);
         }
@@ -474,19 +598,7 @@
         const env = getEnvStatus();
         const readyNow = !!env[meta.authFlag] || result.code === 0;
         if (readyNow) {
-          window.PDLProviders.saveConfig(meta.id, { connected: true, lastTestedAt: Date.now(), lastError: '' });
-          const st = window.PDLProviders.getProviderState(meta.id);
-          if (st?.models?.[0]?.id) {
-            window.PDLProviders.saveChatModel(meta.id, st.models[0].id);
-          }
-          if (barEl) barEl.style.width = '100%';
-          if (statusEl) statusEl.textContent = `${meta.name} authenticated and Ready!`;
-          toast(`${meta.name} is Ready!`);
-          window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
-          window.dispatchEvent(new CustomEvent('pdl:refresh-profile'));
-          setTimeout(() => {
-            if ($('#qlAuthStatus')) openHarnessesSheet();
-          }, 800);
+          markReady();
         } else {
           if (statusEl) statusEl.textContent = `Exited with code ${result.code}. Check log above.`;
         }
@@ -494,6 +606,8 @@
         runtime.activeAuthStream = null;
         if (statusEl) statusEl.textContent = err?.message || 'Sign-in failed';
         appendLog(`\nError: ${err?.message || err}\n`);
+      } finally {
+        if (runtime.activeAuthId === meta.id) runtime.activeAuthId = '';
       }
     })();
   }
@@ -657,7 +771,13 @@
     if (!meta) throw new Error(`Unknown CLI harness: ${providerId}`);
     const env = getEnvStatus();
     if (!env.linuxInstalled) {
-      throw new Error('Install the Complete Dev Environment first to run CLI harnesses.');
+      const err = setupRequiredError(meta, 'ENV_NOT_INSTALLED');
+      err.message = 'Install the Complete Dev Environment first to run CLI harnesses.';
+      throw err;
+    }
+    // Refuse to spawn a CLI that is not installed; route to the setup UI instead.
+    if (!env[meta.envFlag]) {
+      throw setupRequiredError(meta, 'CLI_NOT_INSTALLED');
     }
 
     const lines = [];
@@ -707,6 +827,9 @@
       throw err;
     }
     const finalText = (accumulated || res.output || '').trim();
+    if (isRawSpawnError(finalText)) {
+      throw setupRequiredError(meta, 'CLI_NOT_INSTALLED');
+    }
     if (res.code !== 0 && !finalText) {
       throw new Error(`${meta.name} exited with code ${res.code}. Try signing in again.`);
     }
@@ -721,10 +844,9 @@
     const openrouterReady = !!window.PDLProviders?.getProviderState?.('openrouter')?.connected;
 
     const cardsHtml = HARNESS_META.map((h) => {
+      const st = harnessState(h, env);
+      const isReady = st === 'ready';
       const cliInstalled = !!env[h.envFlag];
-      const ready = !!env[h.authFlag];
-      const fallbackReady = h.fallbackProvider && !!window.PDLProviders?.getProviderState?.(h.fallbackProvider)?.connected;
-      const isReady = ready || fallbackReady;
       const subEmail = (h.id === 'gemini-cli' || h.id === 'codex-cli') && gmail.connected && isReady
         ? `<p class="harness-email">${esc(gmail.email)}</p>` : '';
       return `
@@ -737,8 +859,8 @@
                 ${subEmail}
               </div>
             </div>
-            <span class="harness-pill ${isReady ? 'ready' : 'req'}">
-              <span class="dot"></span>${isReady ? 'Ready' : 'Sign in required'}
+            <span class="harness-pill ${isReady ? 'ready' : st === 'installing' ? 'busy' : 'req'}">
+              <span class="dot"></span>${esc(HARNESS_STATE_LABEL[st] || st)}
             </span>
           </div>
           <div class="harness-badges">
@@ -748,7 +870,7 @@
           <div class="harness-actions">
             ${isReady
               ? `<button type="button" class="harness-btn danger" data-harness-signout="${esc(h.id)}">Sign out</button>`
-              : `<button type="button" class="harness-btn primary" data-harness-signin="${esc(h.id)}">Sign in</button>`}
+              : `<button type="button" class="harness-btn primary" data-harness-signin="${esc(h.id)}">${cliInstalled ? 'Sign in' : 'Install &amp; Sign in'}</button>`}
             <button type="button" class="harness-btn ghost" data-harness-settings="${esc(h.id)}">Settings</button>
           </div>
         </div>`;
@@ -1066,6 +1188,9 @@
   window.QLHarnesses = {
     HARNESS_META,
     getEnvStatus,
+    getHarnessStates,
+    harnessState,
+    HARNESS_STATE_LABEL,
     installCompleteEnvironment,
     signInHarness,
     signOutHarness,
