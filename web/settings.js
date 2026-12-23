@@ -1842,10 +1842,11 @@
     show('#updaterRestartBtn', s.status === 'installed');
     show('#updaterReleaseBtn', ['available', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error'].includes(s.status));
     if (probe) {
+      const latest = s.latestVersion ? `Latest version: ${s.latestVersion}. ` : '';
       const percent = s.status === 'downloading' || s.status === 'verifying' || s.status === 'installing'
         ? ` (${Math.max(0, Math.min(100, Number(s.percent) || 0))}%)`
         : '';
-      probe.textContent = `${s.message || `Current version v${APP_VERSION}.`}${percent}`;
+      probe.textContent = `${latest}${s.message || `Current version v${APP_VERSION}.`}${percent}`;
     }
   }
 
@@ -1855,19 +1856,8 @@
     if (window.PDLUpdater?.checkForUpdates) {
       const state = await window.PDLUpdater.checkForUpdates(APP_VERSION);
       syncUpdaterUi(state);
-      return;
-    }
-    try {
-      const res = await fetch('https://api.github.com/repos/abidsheraniabro-design/quantum-lab/releases?per_page=10', { headers: { Accept: 'application/vnd.github+json' } });
-      if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
-      const releases = await res.json();
-      const latest = (releases.find((r) => !r.draft && /^v\d+\.\d+\.\d+/.test(String(r.tag_name || ''))) || {}).tag_name || '';
-      const version = String(latest).replace(/^v/, '');
-      if (probe) probe.textContent = version && version !== APP_VERSION
-        ? `Latest release v${version} — you are on v${APP_VERSION}. Open the release page to update.`
-        : `You are up to date on v${APP_VERSION}.`;
-    } catch (err) {
-      if (probe) probe.textContent = `Update check failed: ${err.message || 'offline'}`;
+    } else {
+      if (probe) probe.textContent = 'Updater is not available in this environment.';
     }
   }
 

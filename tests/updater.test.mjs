@@ -6,9 +6,10 @@ import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-function loadUpdater() {
+function loadUpdater(fetchMock) {
   const listeners = new Map();
   const context = { console, setTimeout, clearTimeout };
+  if (fetchMock) context.fetch = fetchMock;
   context.window = context;
   context.window.addEventListener = (type, fn) => {
     if (type === 'ql:updater-event') listeners.set(type, fn);
@@ -73,6 +74,133 @@ test('release picker prefers highest semver tag and extracts APK + SHA256SUMS.tx
   assert.equal(picked.hasUpdate, true);
   assert.equal(picked.apkUrl, 'https://example.com/1.6.0.apk');
   assert.equal(picked.sha256SumsUrl, 'https://example.com/SHA256SUMS.txt');
+});
+
+test('pickLatestRelease considers apk-latest with version in name when semver tag is older', () => {
+  const updater = loadUpdater().updater;
+  // apk-latest v1.5.6 APK but tag is "apk-latest", name has version
+  // semver v1.5.4 is the only semver release
+  const picked = updater.pickLatestRelease([
+    {
+      tag_name: 'apk-latest',
+      name: 'Quantum Lab v1.5.6 — latest APK',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
+      assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+    },
+    {
+      tag_name: 'v1.5.4',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.4',
+      assets: [
+        { name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.4.apk', size: 200 },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 90 }
+      ]
+    }
+  ], '1.5.4');
+
+  assert.equal(picked.version, '1.5.6');
+  assert.equal(picked.hasUpdate, true);
+  assert.equal(picked.apkUrl, 'https://example.com/latest.apk');
+});
+
+test('pickLatestRelease prefers newer semver over apk-latest', () => {
+  const updater = loadUpdater().updater;
+  const picked = updater.pickLatestRelease([
+    {
+      tag_name: 'apk-latest',
+      name: 'Quantum Lab v1.5.6 — latest APK',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
+      assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+    },
+    {
+      tag_name: 'v1.5.7',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.7',
+      assets: [
+        { name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.7.apk', size: 200 },
+        { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 90 }
+      ]
+    }
+  ], '1.5.6');
+
+  assert.equal(picked.version, '1.5.7');
+  assert.equal(picked.hasUpdate, true);
+  assert.equal(picked.apkUrl, 'https://example.com/1.5.7.apk');
+});
+
+test('pickLatestRelease returns up_to_date with latestVersion equal to current when versions match', () => {
+  const updater = loadUpdater().updater;
+  const picked = updater.pickLatestRelease([
+    {
+      tag_name: 'apk-latest',
+      name: 'Quantum Lab v1.5.6 — latest APK',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
+      assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+    }
+  ], '1.5.6');
+
+  assert.equal(picked.version, '1.5.6');
+  assert.equal(picked.hasUpdate, false);
+});
+
+test('checkForUpdates sets latestVersion even when up_to_date and reports newer installed', async () => {
+  const fetchMock = async () => ({
+    ok: true,
+    json: async () => [
+      {
+        tag_name: 'apk-latest',
+        name: 'Quantum Lab v1.5.6 — latest APK',
+        html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
+        assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+      },
+      {
+        tag_name: 'v1.5.4',
+        html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.4',
+        assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.4.apk', size: 200 }]
+      }
+    ]
+  });
+  const { updater } = loadUpdater(fetchMock);
+
+  try {
+    const state = await updater.checkForUpdates('1.5.4');
+    assert.equal(state.status, 'available');
+    assert.equal(state.latestVersion, '1.5.6');
+    assert.equal(state.releaseInfo.version, '1.5.6');
+
+    const upToDate = await updater.checkForUpdates('1.5.6');
+    assert.equal(upToDate.status, 'up_to_date');
+    assert.equal(upToDate.latestVersion, '1.5.6');
+
+    // Older latest published (no apk-latest)
+    const fetchMock2 = async () => ({
+      ok: true,
+      json: async () => [{
+        tag_name: 'v1.5.0',
+        html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.0',
+        assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.0.apk', size: 200 }]
+      }]
+    });
+    const { updater: updater2 } = loadUpdater(fetchMock2);
+    const older = await updater2.checkForUpdates('1.5.4');
+    assert.equal(older.status, 'up_to_date');
+    assert.equal(older.latestVersion, '1.5.0');
+
+    // Same version with apk-latest only
+    const fetchMock3 = async () => ({
+      ok: true,
+      json: async () => [{
+        tag_name: 'apk-latest',
+        name: 'Quantum Lab v1.5.6 — latest APK',
+        html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest',
+        assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
+      }]
+    });
+    const { updater: updater3 } = loadUpdater(fetchMock3);
+    const same = await updater3.checkForUpdates('1.5.6');
+    assert.equal(same.status, 'up_to_date');
+    assert.equal(same.latestVersion, '1.5.6');
+  } finally {
+    // noop: keep for symmetry
+  }
 });
 
 test('update state machine transitions cleanly across check, install, and key_mismatch', () => {
