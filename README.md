@@ -2,7 +2,14 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## What is shipped (v1.5.1)
+## What is shipped (v1.5.2)
+
+### Agent-driven browser control (v1.5.2)
+- **Wired browser agent** — `web/browser-agent.js` is loaded by the app shell and cached by the service worker. `MainActivity.NativeBridge.browserAgentCommand` delegates to `BrowserController`, which creates an isolated in-app `WebView` using the Activity context.
+- **Native approval gates** — starting a session and every URL navigation require Android `AlertDialog` confirmation; the URL dialog shows the target URL.
+- **Scheme blocking** — `file://`, `javascript:`, `data:`, `vbscript:`, and other non-http(s) schemes are rejected before `WebView.loadUrl` is called.
+- **Stop banner** — a persistent "Agent Browser" bar is shown while the agent controls the browser; **Stop** clears the controlled WebView to `about:blank` and tears it down.
+- **Unverified**: runtime browser control on a real Android WebView (device-level dialogs, actual page automation, and Stop UI behavior) has not been tested on hardware; only JS unit tests and static wiring checks run in CI.
 
 ### Security fix (v1.5.1)
 - **CLI harness shell-injection fix** — `web/harnesses.js` no longer builds shell command strings or interpolates prompts into `bash -lc`. CLI sign-in, GitHub CLI login, sign-out and prompt execution now pass explicit argument arrays through a native argv bridge (`PDLTerminal.runNativeStreamArgv` / `PDLTerminal.runArgvChecked`) that executes with `shell:false`. Prompt text and model IDs are validated and treated as literal arguments; NUL bytes, control characters, embedded quotes in strict arguments and Windows `%VAR%` patterns are rejected.
@@ -75,6 +82,7 @@ node tests/core.test.mjs
 node tests/terminal-server.test.mjs   # starts a real backend on a private port
 node --test tests/native-bundle.test.mjs  # checks the bundled PRoot/Ubuntu assets
 node --test tests/security-exec.test.mjs  # checks safe argv execution and injection rejection
+node --test tests/browser-agent.test.mjs  # browser agent unit tests + static wiring checks
 cd web-src && pnpm build              # rebuilds CodeMirror + xterm bundles
 ```
 

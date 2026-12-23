@@ -1,13 +1,22 @@
-# Quantum Lab v1.5.1 — Security Release
+# Quantum Lab v1.5.2 — Browser Control Wired
 
-This is a security-only release based on v1.4.1. It fixes shell injection in the CLI harnesses.
+This release wires the agent-driven browser control that was previously dead code into the app shell, service worker, and Android native bridge.
 
 ## What changed
-- **No shell-string interpolation in CLI harnesses** (`web/harnesses.js`): all CLI invocations now pass explicit argument arrays. Prompts are never embedded in a shell command or decoded through a shell pipeline.
-- **True argv execution with `shell:false`**: added `PDLTerminal.runNativeStreamArgv` / `PDLTerminal.runArgvChecked` in `web/terminal.js`, bridged through `MainActivity.java` to `LinuxManager.java`, which launches processes with `ProcessBuilder` argv arrays and no shell.
-- **Input validation**: prompt text is checked for NUL and disallowed control characters before execution; model IDs and strict arguments reject quotes, shell metacharacters, and Windows `%VAR%` patterns.
-- **Tests**: `tests/security-exec.test.mjs` is now included in the default `npm test` run and verifies literal argv handling of injection payloads, `shell:false` enforcement, path canonicalization, and the absence of shell-string calls in `web/harnesses.js`.
+- **App shell** (`web/index.html`): `web/browser-agent.js` is now loaded before `app.js`.
+- **Offline cache** (`web/sw.js`): `./browser-agent.js` is included in the cached assets and the cache version is bumped to `ql-shell-v1.5.2`.
+- **Native bridge** (`MainActivity.java`): `NativeBridge.browserAgentCommand(actionJson)` delegates to a single `BrowserController` instance created with the Activity context (`new BrowserController(this)`) in `onCreate`.
+- **Approval gates and safety** (`BrowserController.java`):
+  - Session start requires a native Android confirmation dialog.
+  - Each navigation requires a native Android confirmation dialog showing the target URL.
+  - `file://`, `javascript:`, `data:`, `vbscript:`, and other non-http(s) schemes are rejected before `WebView.loadUrl` is called.
+  - A visible "AGENT" banner with a **Stop** button is shown while the controlled WebView is open; Stop clears the WebView to `about:blank` and destroys it.
+- **Tests** (`tests/browser-agent.test.mjs`): kept the v1.5.0 URL validation and fake-driver tests, and added a third wiring test that checks `index.html` script loading, `sw.js` caching, the `MainActivity.NativeBridge.browserAgentCommand` method, and `BrowserController` safety hooks. The default `npm test` script now includes this test file.
+- Version bumped to `1.5.2` across `package.json`, `android/app/build.gradle`, `web/app.js`, `web/sw.js`, `web/index.html`, and `web/settings.js`.
 
 ## Not included
-- No browser-control, CLI bridge, self-update, mobile optimization, or proxy-port features.
+- CLI bridge, self-update, mobile optimization, and proxy-port features are untouched.
 - No new runtime dependencies.
+
+## Not verified
+- Real Android WebView browser control (actual device dialogs, page automation, screenshots, and Stop button behavior) is unverified; only JS unit tests and static HTML/Java wiring checks run in CI.

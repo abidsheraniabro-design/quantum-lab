@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.1';
+  const APP_VERSION = '1.5.2';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -965,6 +965,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.2', 'NEW', 'Agent-driven browser control', 'Browser agent is wired into the app shell, service worker, and Android WebView bridge with native approval dialogs, blocked dangerous URL schemes, and a visible Stop banner.'],
       ['1.5.1', 'SECURITY', 'Shell injection fix in CLI harnesses', 'CLI harnesses now run via explicit argv arrays with shell:false (no shell-string interpolation of prompts or user text).'],
       ['1.4.1', 'IMPROVED', 'Update notifications', 'Old installed versions are notified after Quantum Lab updates; Android also shows a local system notification.'],
       ['1.4.0', 'NEW', 'Settings & Preferences', 'AntiGem-style settings hub with themes, appearance scaling, terminal, backups, permissions, diagnostics, Jarvis voice controls, runtime and about pages.'],

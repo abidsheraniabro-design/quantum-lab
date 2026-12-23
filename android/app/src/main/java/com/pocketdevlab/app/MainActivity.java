@@ -88,6 +88,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private byte[] pendingExportBytes;
     private LinuxManager linuxManager;
+    private BrowserController browserController;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -125,6 +126,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(debuggable);
 
         linuxManager = new LinuxManager(this, (event, payload) -> emitToWeb(event, payload));
+        browserController = new BrowserController(this);
 
         webView.addJavascriptInterface(new NativeBridge(), "PDLNative");
         webView.setWebViewClient(new LocalAssetClient());
@@ -660,6 +662,16 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String linuxEnvStatus() {
             return linuxManager == null ? "{\"available\":false}" : linuxManager.getDevEnvironmentStatus();
+        }
+
+        @JavascriptInterface
+        public String browserAgentCommand(String actionJson) {
+            BrowserController controller = browserController;
+            if (controller == null) {
+                controller = new BrowserController(MainActivity.this);
+                browserController = controller;
+            }
+            return controller.executeCommand(actionJson);
         }
 
         @JavascriptInterface

@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.5.2] — 2026-12-23
+
+### Added
+- Wired agent-driven browser control into the app:
+  - `web/index.html` now loads `web/browser-agent.js`; `web/sw.js` caches it.
+  - `MainActivity.NativeBridge.browserAgentCommand` delegates to `BrowserController`, instantiated with the Activity context in `MainActivity.onCreate`.
+  - `BrowserController` shows native session and per-URL approval dialogs, displays the target URL, rejects `file://`, `javascript:`, `data:`, `vbscript:`, and other non-http(s) schemes before `WebView.loadUrl`, and provides a visible Stop banner that clears the WebView to `about:blank` and tears it down.
+- Added a third wiring test in `tests/browser-agent.test.mjs` and included the test file in the default `npm test` script.
+
+### Not verified
+- Runtime browser control on a real Android WebView (device-level dialogs, page automation, and Stop UI behavior) remains unverified; CI runs JS unit tests and static Java/HTML wiring checks only.
+
 ## [1.5.1] — 2026-12-23
 
 ### Security
