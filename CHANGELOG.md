@@ -1,5 +1,12 @@
 # Changelog
 
+## [1.5.6] — 2026-12-23
+
+### Fixed
+- Updated the Gemini provider model catalog, OpenAI-compatible Gemini provider and Gemini CLI models to current model IDs: `gemini-3.8-flash`, `gemini-3.6-flash`, `gemini-3.5-flash-lite`, and `gemini-3.1-flash-lite`. Removed deprecated/shut-down IDs `gemini-2.5-flash`, `gemini-2.5-flash-lite`, `gemini-2.0-flash`, and `gemini-2.5-pro`.
+- Updated hardcoded Gemini defaults in `web/providers.js`, `web/app.js`, `web/settings.js` (`opencode.json` defaults), and `opencode.json` to `gemini-3.6-flash`; added `tests/gemini-models.test.mjs` to guard against deprecated IDs and included it in `npm test`.
+- Bumped version strings to 1.5.6 across `package.json`, `android/app/build.gradle`, `MainActivity.java`, `AppUpdater.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/index.html`, `web/updater.js`, and version assertions.
+
 ## [1.5.5] — 2026-12-23
 
 ### Added

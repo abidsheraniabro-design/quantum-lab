@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.5';
+  const APP_VERSION = '1.5.6';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1037,6 +1037,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.6', 'FIX', 'Updated Gemini model IDs', 'Replaced deprecated Gemini 2.x model IDs with current stable Gemini 3.x models: gemini-3.5-flash-lite, gemini-3.6-flash, gemini-3.8-flash and gemini-3.1-flash-lite. Updated provider catalogs, routing defaults, opencode.json and tests.'],
       ['1.5.5', 'NEW', 'Mobile optimization, local proxy & failover', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, CliBridge session wake-lock wiring, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow. Local OpenAI-compatible loopback proxy wired into Settings with vault token, native approval, running banner and stop button. Provider failover tests fixed and included in npm test; opencode.json import/export available in Settings.'],
       ['1.5.4', 'NEW', 'In-app APK self-update', 'Updater state machine wired to the app shell, Settings, and native AppUpdater bridge with SHA-256 checksum + signing-certificate verification, PackageInstaller in-place install (Android 10+), FileProvider fallback (pre-Android 10), and actionable key-mismatch guidance.'],
       ['1.5.3', 'NEW', 'Persistent CLI bridge', 'Long-lived stdio CLI bridge with line-delimited JSON, Claude stream-json adapter, native first-use approval, PRoot CliBridge wiring, and safe harness fallback.'],
@@ -1644,7 +1645,7 @@
   function defaultOpencodeConfig() {
     return {
       providerChain: ['gemini', 'deepseek', 'claude-cli'],
-      models: { gemini: 'gemini-2.5-flash', deepseek: 'deepseek-chat', 'claude-cli': 'sonnet' },
+      models: { gemini: 'gemini-3.6-flash', deepseek: 'deepseek-chat', 'claude-cli': 'sonnet' },
       baseUrls: {
         gemini: 'https://generativelanguage.googleapis.com/v1beta',
         deepseek: 'https://api.deepseek.com',

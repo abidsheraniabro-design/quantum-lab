@@ -23,10 +23,10 @@
       rateLimits: 'Free tier: ~10–15 RPM and daily request caps (model dependent)',
       capabilities: ['code', 'reasoning', 'vision', 'long-context', 'streaming'],
       models: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', ctx: '1M', free: true },
-        { id: 'gemini-2.5-flash-lite', label: 'Gemini 2.5 Flash Lite', ctx: '1M', free: true },
-        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', ctx: '1M', free: true },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', ctx: '1M', free: false }
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', ctx: '1M', free: true },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', ctx: '1M', free: true },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', ctx: '1M', free: true },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', ctx: '1M', free: true }
       ],
       docsUrl: 'https://aistudio.google.com/apikey'
     },
@@ -323,9 +323,10 @@
       rateLimits: 'Free tier rate limits apply',
       capabilities: ['code', 'reasoning', 'openai-compatible', 'streaming'],
       models: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash', ctx: '1M', free: true },
-        { id: 'gemini-2.0-flash', label: 'Gemini 2.0 Flash', ctx: '1M', free: true },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro', ctx: '1M', free: false }
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash', ctx: '1M', free: true },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash', ctx: '1M', free: true },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite', ctx: '1M', free: true },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', ctx: '1M', free: true }
       ],
       docsUrl: 'https://ai.google.dev/gemini-api/docs/openai'
     },
@@ -342,8 +343,10 @@
       rateLimits: 'Free Google login quota (up to ~1,000 req/day)',
       capabilities: ['gmail-oauth', 'code', 'reasoning', 'agentic'],
       models: [
-        { id: 'gemini-2.5-flash', label: 'Gemini 2.5 Flash (Gmail)', ctx: '1M', free: true },
-        { id: 'gemini-2.5-pro', label: 'Gemini 2.5 Pro (Gmail)', ctx: '1M', free: true }
+        { id: 'gemini-3.8-flash', label: 'Gemini 3.8 Flash (Gmail)', ctx: '1M', free: true },
+        { id: 'gemini-3.6-flash', label: 'Gemini 3.6 Flash (Gmail)', ctx: '1M', free: true },
+        { id: 'gemini-3.5-flash-lite', label: 'Gemini 3.5 Flash-Lite (Gmail)', ctx: '1M', free: true },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite (Gmail)', ctx: '1M', free: true }
       ],
       docsUrl: 'https://github.com/google-gemini/gemini-cli'
     },
@@ -420,9 +423,9 @@
   ];
 
   const DEFAULT_AGENT_ROUTING = {
-    architect: { provider: 'gemini', model: 'gemini-2.5-flash' },
+    architect: { provider: 'gemini', model: 'gemini-3.6-flash' },
     developer: { provider: 'openrouter', model: 'qwen/qwen3-coder:free' },
-    debugger: { provider: 'gemini', model: 'gemini-2.5-flash' },
+    debugger: { provider: 'gemini', model: 'gemini-3.6-flash' },
     tester: { provider: 'github-models', model: 'gpt-4o-mini' }
   };
 

@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.5.5';
+  const APP_VERSION = '1.5.6';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /PocketDevLab\//.test(navigator.userAgent);
 
@@ -428,7 +428,7 @@
     const agent = window.PDLAgents.AGENTS.find((a) => a.id === agentId);
     if (!agent) return;
     const routing = window.PDLProviders.loadAgentRouting();
-    const cur = routing[agentId] || { provider: 'gemini', model: 'gemini-2.5-flash' };
+    const cur = routing[agentId] || { provider: 'gemini', model: 'gemini-3.6-flash' };
 
     const provOpts = window.PDLProviders.PROVIDERS.map((p) => {
       const st = window.PDLProviders.getProviderState(p.id);
