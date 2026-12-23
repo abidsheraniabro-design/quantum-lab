@@ -67,6 +67,88 @@
     lastLog: ''
   };
 
+  const ANY_CONTROL_RE = /[\x00-\x1f\x7f]/;
+  const CONTROL_CHARS_RE = /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/;
+  const WIN_ENV_RE = /%[A-Za-z_][A-Za-z0-9_]*%/;
+  const ENV_KEY_RE = /^[A-Za-z_][A-Za-z0-9_]*$/;
+
+  function assertSafeArg(
+    value,
+    label = 'argument',
+    { allowNewlines = false, rejectPercent = false, rejectQuotes = false, maxLength = 65536 } = {}
+  ) {
+    if (typeof value !== 'string') throw new TypeError(`${label} must be a string`);
+    if (value.includes('\0')) throw new Error(`${label} contains a NUL byte`);
+    const re = allowNewlines ? CONTROL_CHARS_RE : ANY_CONTROL_RE;
+    if (re.test(value)) throw new Error(`${label} contains disallowed control characters`);
+    if (value.length > maxLength) throw new Error(`${label} exceeds maximum length (${maxLength})`);
+    if (rejectPercent && (value.includes('%') || WIN_ENV_RE.test(value))) {
+      throw new Error(`${label} contains disallowed Windows % expansion syntax`);
+    }
+    if (rejectQuotes && /["'`]/.test(value)) throw new Error(`${label} contains disallowed embedded quotes`);
+    return value;
+  }
+
+  function assertSafeModelId(model) {
+    if (model == null || model === '') return '';
+    const clean = assertSafeArg(String(model), 'model', {
+      rejectPercent: true,
+      rejectQuotes: true,
+      maxLength: 200
+    }).trim();
+    if (!clean) return '';
+    if (/[;&|`$<>\\]/.test(clean) || /\s/.test(clean)) {
+      throw new Error('model contains disallowed characters');
+    }
+    return clean;
+  }
+
+  function assertSafeEnv(env) {
+    const clean = {};
+    for (const [key, value] of Object.entries(env || {})) {
+      if (!ENV_KEY_RE.test(key)) throw new Error(`Invalid environment key: ${key}`);
+      if (/^(PATH|HOME|LD_PRELOAD|LD_LIBRARY_PATH|PROOT_.*)$/.test(key)) {
+        throw new Error(`Environment key not allowed: ${key}`);
+      }
+      const val = String(value);
+      assertSafeArg(val, `env ${key}`, { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+      clean[key] = val;
+    }
+    return clean;
+  }
+
+  function validateArgv(argv, opts = {}) {
+    if (!Array.isArray(argv) || !argv.length) throw new Error('argv must be a non-empty array');
+    return argv.map((arg, i) => assertSafeArg(String(arg), `argv[${i}]`, { maxLength: 512 * 1024, ...opts }));
+  }
+
+  function streamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+    const safeArgv = validateArgv(argv, { allowNewlines });
+    const safeEnv = assertSafeEnv(env);
+    const runner = window.PDLTerminal?.runNativeStreamArgv;
+    if (typeof runner !== 'function') throw new Error('Native argv streaming runner is only available in the Android APK');
+    return runner.call(window.PDLTerminal, safeArgv, {
+      onChunk,
+      timeoutMs,
+      env: safeEnv,
+      allowNewlines,
+      stdinText
+    });
+  }
+
+  function runArgvChecked(argv, { timeoutMs = 150000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+    const safeArgv = validateArgv(argv, { allowNewlines });
+    const safeEnv = assertSafeEnv(env);
+    const runner = window.PDLTerminal?.runArgvChecked;
+    if (typeof runner !== 'function') throw new Error('Native argv runner is only available in the Android APK');
+    return runner.call(window.PDLTerminal, safeArgv, {
+      timeoutMs,
+      env: safeEnv,
+      allowNewlines,
+      stdinText
+    });
+  }
+
   function native() {
     return window.PDLNative && typeof window.PDLNative.isNativeShell === 'function' && window.PDLNative.isNativeShell()
       ? window.PDLNative : null;
@@ -198,16 +280,37 @@
       });
       onLog?.('Configuring Git, GitHub CLI (gh), and npm workspace…\n');
       onProgress?.(82);
-      const setupCmd = [
-        'export DEBIAN_FRONTEND=noninteractive',
-        'mkdir -p /root/.npm-global /root/.config /root/.gemini /root/.codex /root/.claude',
-        'npm config set prefix /root/.npm-global',
-        '(command -v git >/dev/null 2>&1 && command -v gh >/dev/null 2>&1) || (apt-get update -qq && apt-get install -y -qq git gh curl ca-certificates || true)',
-        'git --version; gh --version 2>/dev/null || echo "gh optional"; node --version; python3 --version'
-      ].join(' && ');
-      const res = await window.PDLTerminal.runNativeStreamCommand(setupCmd, {
-        onChunk: (chunk) => onLog?.(stripAnsi(chunk))
+      const aptEnv = { DEBIAN_FRONTEND: 'noninteractive' };
+      const streamLog = (argv, opts = {}) => streamArgv(argv, {
+        timeoutMs: 600000,
+        onChunk: (chunk) => onLog?.(stripAnsi(chunk)),
+        ...opts
       });
+      let res = await streamLog(['mkdir', '-p', '/root/.npm-global', '/root/.config', '/root/.gemini', '/root/.codex', '/root/.claude']);
+      if (res.code !== 0) throw new Error(`Could not create workspace folders (exit ${res.code})`);
+      res = await streamLog(['npm', 'config', 'set', 'prefix', '/root/.npm-global']);
+      if (res.code !== 0) throw new Error(`Could not configure npm prefix (exit ${res.code})`);
+
+      let hasGit = false;
+      let hasGh = false;
+      try { hasGit = (await runArgvChecked(['git', '--version'], { timeoutMs: 15000 })).code === 0; } catch { hasGit = false; }
+      try { hasGh = (await runArgvChecked(['gh', '--version'], { timeoutMs: 15000 })).code === 0; } catch { hasGh = false; }
+      if (!hasGit || !hasGh) {
+        await streamLog(['apt-get', 'update', '-qq'], { env: aptEnv });
+        await streamLog(['apt-get', 'install', '-y', '-qq', 'git', 'gh', 'curl', 'ca-certificates'], { env: aptEnv });
+      }
+
+      const versionCmds = [['git', '--version'], ['gh', '--version'], ['node', '--version'], ['python3', '--version']];
+      for (const cmd of versionCmds) {
+        try {
+          const out = await runArgvChecked(cmd, { timeoutMs: 30000 });
+          if (out.output) onLog?.(stripAnsi(out.output).trim() + '\n');
+          res = out;
+        } catch (err) {
+          if (cmd[0] === 'gh') onLog?.('gh optional\n');
+          else throw err;
+        }
+      }
       onProgress?.(100);
       const env = getEnvStatus();
       window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
@@ -313,36 +416,60 @@
         if (statusEl) statusEl.textContent = `Checking / installing ${meta.name} CLI…`;
         if (barEl) barEl.style.width = '45%';
 
-        let authCmd = '';
-        const installPrefix = `mkdir -p /root/.npm-global && npm config set prefix /root/.npm-global && (command -v ${meta.bin} >/dev/null 2>&1 || npm install -g ${meta.pkg})`;
-        if (meta.id === 'gemini-cli') {
-          authCmd = [
-            installPrefix,
-            'mkdir -p /root/.gemini',
-            'printf \'{"security":{"auth":{"selectedType":"oauth-personal"}}}\' > /root/.gemini/settings.json',
-            'NO_BROWSER=true gemini -p "Reply with OK only."'
-          ].join(' && ');
-        } else if (meta.id === 'codex-cli') {
-          authCmd = [
-            installPrefix,
-            '(codex login --device-auth || NO_BROWSER=true codex login)'
-          ].join(' && ');
-        } else if (meta.id === 'claude-cli') {
-          authCmd = [
-            installPrefix,
-            'BROWSER=echo NO_BROWSER=true claude setup-token || BROWSER=echo claude login'
-          ].join(' && ');
-        } else {
-          authCmd = `${installPrefix} && ${meta.bin} --version`;
+        const bin = assertSafeArg(meta.bin, 'binary', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        const runAuthStream = async (argv, { env = {}, timeoutMs = 600000, stdinText = null } = {}) => {
+          const stream = streamArgv(argv, { onChunk: handleChunk, timeoutMs, env, stdinText });
+          runtime.activeAuthStream = stream;
+          try {
+            return await stream;
+          } finally {
+            if (runtime.activeAuthStream === stream) runtime.activeAuthStream = null;
+          }
+        };
+        const runFirstSuccess = async (steps) => {
+          let last = null;
+          for (const step of steps) {
+            last = await runAuthStream(step.argv, step);
+            if (last.code === 0) return last;
+          }
+          return last;
+        };
+
+        const prep = await runAuthStream(['mkdir', '-p', '/root/.npm-global', '/root/.config', '/root/.gemini', '/root/.codex', '/root/.claude']);
+        if (prep.code !== 0) throw new Error(`Could not prepare workspace folders (exit ${prep.code})`);
+        const npmCfg = await runAuthStream(['npm', 'config', 'set', 'prefix', '/root/.npm-global']);
+        if (npmCfg.code !== 0) throw new Error(`Could not configure npm prefix (exit ${npmCfg.code})`);
+        let installed = false;
+        try {
+          installed = (await runArgvChecked([bin, '--version'], { timeoutMs: 20000 })).code === 0;
+        } catch { installed = false; }
+        if (!installed) {
+          const installRes = await runAuthStream(['npm', 'install', '-g', pkg]);
+          if (installRes.code !== 0) throw new Error(`${meta.name} installation failed (exit ${installRes.code}).`);
         }
 
-        const streamPromise = window.PDLTerminal.runNativeStreamCommand(authCmd, {
-          onChunk: handleChunk,
-          timeoutMs: 600000
-        });
-        runtime.activeAuthStream = streamPromise;
-        const result = await streamPromise;
-        runtime.activeAuthStream = null;
+        let result;
+        if (meta.id === 'gemini-cli') {
+          const mk = await runAuthStream(['mkdir', '-p', '/root/.gemini'], { timeoutMs: 60000 });
+          if (mk.code !== 0) throw new Error(`Could not prepare Gemini settings directory (exit ${mk.code})`);
+          const settingsScript = 'require("fs").mkdirSync("/root/.gemini",{recursive:true});require("fs").writeFileSync("/root/.gemini/settings.json",JSON.stringify({security:{auth:{selectedType:"oauth-personal"}}}));';
+          const writeRes = await runAuthStream(['node', '-e', settingsScript], { timeoutMs: 60000 });
+          if (writeRes.code !== 0) throw new Error('Could not write Gemini CLI settings');
+          result = await runAuthStream([bin, '-p', 'Reply with OK only.'], { env: { NO_BROWSER: 'true' } });
+        } else if (meta.id === 'codex-cli') {
+          result = await runFirstSuccess([
+            { argv: [bin, 'login', '--device-auth'] },
+            { argv: [bin, 'login'], env: { NO_BROWSER: 'true' } }
+          ]);
+        } else if (meta.id === 'claude-cli') {
+          result = await runFirstSuccess([
+            { argv: [bin, 'setup-token'], env: { BROWSER: 'echo', NO_BROWSER: 'true' } },
+            { argv: [bin, 'login'], env: { BROWSER: 'echo' } }
+          ]);
+        } else {
+          result = await runAuthStream([bin, '--version']);
+        }
 
         const env = getEnvStatus();
         const readyNow = !!env[meta.authFlag] || result.code === 0;
@@ -376,12 +503,12 @@
     if (!meta) return;
     const nat = native();
     if (nat && getEnvStatus().linuxInstalled) {
-      let rmCmd = '';
-      if (harnessId === 'gemini-cli') rmCmd = 'rm -f /root/.gemini/oauth_creds.json /root/.gemini/google_accounts.json';
-      if (harnessId === 'codex-cli') rmCmd = 'rm -f /root/.codex/auth.json';
-      if (harnessId === 'claude-cli') rmCmd = 'rm -f /root/.claude/.credentials.json /root/.claude.json';
-      if (rmCmd) {
-        try { await window.PDLTerminal.runNativeCommand(rmCmd); } catch { /* ignore */ }
+      let rmPaths = [];
+      if (harnessId === 'gemini-cli') rmPaths = ['/root/.gemini/oauth_creds.json', '/root/.gemini/google_accounts.json'];
+      if (harnessId === 'codex-cli') rmPaths = ['/root/.codex/auth.json'];
+      if (harnessId === 'claude-cli') rmPaths = ['/root/.claude/.credentials.json', '/root/.claude.json'];
+      if (rmPaths.length) {
+        try { await runArgvChecked(['rm', '-f', ...rmPaths], { timeoutMs: 30000 }); } catch { /* ignore */ }
       }
     }
     window.PDLProviders.saveConfig(harnessId, { connected: false, lastError: '' });
@@ -410,40 +537,48 @@
       `);
       let opened = '';
       let code = '';
-      const cmd = `(command -v gh >/dev/null 2>&1 || (apt-get update -qq && apt-get install -y -qq gh)) && printf '\\n' | gh auth login --hostname github.com --git-protocol https --web -s repo,workflow,read:user`;
-      const stream = window.PDLTerminal.runNativeStreamCommand(cmd, {
-        onChunk: (chunk) => {
-          const log = $('#qlGhLog');
-          if (log) { log.textContent += stripAnsi(chunk); log.scrollTop = log.scrollHeight; }
-          const c = extractDeviceCode(chunk);
-          if (c && c !== code) {
-            code = c;
-            copyText(c);
-            toast(`GitHub code ${c} copied!`);
-          }
-          const u = extractUrl(chunk);
-          if (u && u !== opened) {
-            opened = u;
-            const box = $('#qlGhBrowserBox');
-            if (box) {
-              box.hidden = false;
-              box.innerHTML = `<div class="sheet-note" style="margin-top:0">Code copied: <strong>${esc(code || 'see log')}</strong>. Paste it in GitHub browser and authorize.</div>
+      const ghChunk = (chunk) => {
+        const log = $('#qlGhLog');
+        if (log) { log.textContent += stripAnsi(chunk); log.scrollTop = log.scrollHeight; }
+        const c = extractDeviceCode(chunk);
+        if (c && c !== code) {
+          code = c;
+          copyText(c);
+          toast(`GitHub code ${c} copied!`);
+        }
+        const u = extractUrl(chunk);
+        if (u && u !== opened) {
+          opened = u;
+          const box = $('#qlGhBrowserBox');
+          if (box) {
+            box.hidden = false;
+            box.innerHTML = `<div class="sheet-note" style="margin-top:0">Code copied: <strong>${esc(code || 'see log')}</strong>. Paste it in GitHub browser and authorize.</div>
               <button type="button" class="btn primary full" id="qlGhReopen" style="margin-top:8px">Open GitHub Login</button>`;
-              $('#qlGhReopen')?.addEventListener('click', () => openExternalUrl(opened));
-            }
-            if ($('#qlGhStatus')) $('#qlGhStatus').textContent = 'Waiting for GitHub browser approval…';
-            if ($('#qlGhBar')) $('#qlGhBar').style.width = '75%';
-            openExternalUrl(u);
+            $('#qlGhReopen')?.addEventListener('click', () => openExternalUrl(opened));
           }
-        },
-        timeoutMs: 300000
+          if ($('#qlGhStatus')) $('#qlGhStatus').textContent = 'Waiting for GitHub browser approval…';
+          if ($('#qlGhBar')) $('#qlGhBar').style.width = '75%';
+          openExternalUrl(u);
+        }
+      };
+      let ghReady = false;
+      try { ghReady = (await runArgvChecked(['gh', '--version'], { timeoutMs: 15000 })).code === 0; } catch { ghReady = false; }
+      if (!ghReady) {
+        const aptEnv = { DEBIAN_FRONTEND: 'noninteractive' };
+        await streamArgv(['apt-get', 'update', '-qq'], { env: aptEnv, timeoutMs: 600000, onChunk: ghChunk });
+        await streamArgv(['apt-get', 'install', '-y', '-qq', 'gh'], { env: aptEnv, timeoutMs: 600000, onChunk: ghChunk });
+      }
+      const stream = streamArgv(['gh', 'auth', 'login', '--hostname', 'github.com', '--git-protocol', 'https', '--web', '-s', 'repo,workflow,read:user'], {
+        onChunk: ghChunk,
+        timeoutMs: 300000,
+        stdinText: '\n'
       });
       $('#qlGhCancel')?.addEventListener('click', () => { stream.cancel(); window.PDLShell?.closeSheet?.(); });
       $('#qlGhTokenPage')?.addEventListener('click', () => { stream.cancel(); openGitHubBrowserTokenPage(); });
       try {
         const res = await stream;
         if (res.code === 0) {
-          const tokRes = await window.PDLTerminal.runNativeCommand('gh auth token');
+          const tokRes = await runArgvChecked(['gh', 'auth', 'token'], { timeoutMs: 30000 });
           const tok = (tokRes.output || '').trim().split(/\s+/)[0];
           if (tok) {
             await window.PDLGitHub.setToken(tok);
@@ -531,26 +666,27 @@
       lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`);
     }
     const promptText = lines.join('\n\n');
-    const b64 = btoa(unescape(encodeURIComponent(promptText)));
-    const tmpFile = `/tmp/ql_p_${Date.now().toString(36)}.txt`;
+    const promptArg = assertSafeArg(promptText, 'prompt', { allowNewlines: true, maxLength: 512 * 1024 });
+    const modelArg = assertSafeModelId(model);
 
-    let cliCmd = '';
+    let argv;
     if (providerId === 'gemini-cli') {
-      const mFlag = model ? ` -m ${JSON.stringify(model)}` : '';
-      cliCmd = `gemini${mFlag} -p "$(cat ${tmpFile})"`;
+      argv = ['gemini'];
+      if (modelArg) argv.push('-m', modelArg);
+      argv.push('-p', promptArg);
     } else if (providerId === 'codex-cli') {
-      cliCmd = `codex exec "$(cat ${tmpFile})"`;
+      argv = ['codex', 'exec', promptArg];
     } else if (providerId === 'claude-cli') {
-      const mFlag = model ? ` --model ${JSON.stringify(model)}` : '';
-      cliCmd = `claude -p "$(cat ${tmpFile})"${mFlag}`;
+      argv = ['claude', '-p', promptArg];
+      if (modelArg) argv.push('--model', modelArg);
     } else {
-      cliCmd = `opencode run "$(cat ${tmpFile})"`;
+      argv = ['opencode', 'run', promptArg];
     }
 
-    const fullCmd = `printf '%s' ${JSON.stringify(b64)} | base64 -d > ${tmpFile} && ${cliCmd}; CODE=$?; rm -f ${tmpFile}; exit $CODE`;
     let accumulated = '';
-    const stream = window.PDLTerminal.runNativeStreamCommand(fullCmd, {
+    const stream = streamArgv(argv, {
       timeoutMs: 180000,
+      allowNewlines: true,
       onChunk: (chunk) => {
         const clean = stripAnsi(chunk);
         accumulated += clean;

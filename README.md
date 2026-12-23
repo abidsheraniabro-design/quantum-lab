@@ -2,7 +2,11 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## What is shipped (v1.4.1)
+## What is shipped (v1.5.1)
+
+### Security fix (v1.5.1)
+- **CLI harness shell-injection fix** — `web/harnesses.js` no longer builds shell command strings or interpolates prompts into `bash -lc`. CLI sign-in, GitHub CLI login, sign-out and prompt execution now pass explicit argument arrays through a native argv bridge (`PDLTerminal.runNativeStreamArgv` / `PDLTerminal.runArgvChecked`) that executes with `shell:false`. Prompt text and model IDs are validated and treated as literal arguments; NUL bytes, control characters, embedded quotes in strict arguments and Windows `%VAR%` patterns are rejected.
+- **Security test added to the default suite** — `tests/security-exec.test.mjs` now runs as part of `npm test`.
 
 ### 1. Build & Distribution
 - **Real signed Android APK** — GitHub Actions compiles the Android shell (`android/`) with Gradle 8.7 + AGP 8.5.2 (compileSdk 34, minSdk 24), signs it with the release keystore, verifies with `apksigner`, and publishes to [`apk-latest`](https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest).
@@ -70,6 +74,7 @@ for f in web/*.js; do node --check "$f"; done
 node tests/core.test.mjs
 node tests/terminal-server.test.mjs   # starts a real backend on a private port
 node --test tests/native-bundle.test.mjs  # checks the bundled PRoot/Ubuntu assets
+node --test tests/security-exec.test.mjs  # checks safe argv execution and injection rejection
 cd web-src && pnpm build              # rebuilds CodeMirror + xterm bundles
 ```
 

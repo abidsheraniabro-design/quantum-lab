@@ -14,7 +14,9 @@ import java.io.IOException;
 import java.io.InputStream;
 import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
+import java.util.Iterator;
 import java.util.List;
+import java.util.regex.Pattern;
 import java.util.concurrent.ConcurrentHashMap;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
@@ -493,6 +495,182 @@ public final class LinuxManager {
             emitCommandDone(requestId, code, output.toByteArray(), truncated,
                     System.currentTimeMillis() - started, null);
         });
+    }
+
+    public void runArgvCommand(final String bin, final String argsJson, final String envJson,
+                               final String stdinText, final String requestId) {
+        runArgvInternal(false, bin, argsJson, envJson, stdinText, requestId);
+    }
+
+    public void runStreamArgv(final String bin, final String argsJson, final String envJson,
+                              final String stdinText, final String requestId) {
+        runArgvInternal(true, bin, argsJson, envJson, stdinText, requestId);
+    }
+
+    /**
+     * Executes an explicit argv array directly through PRoot with no shell.
+     * Prompt and user text stay single argv entries; stdin is only used when supplied.
+     */
+    private void runArgvInternal(final boolean streaming, final String bin, final String argsJson,
+                                 final String envJson, final String stdinText, final String requestId) {
+        final Pattern binRe = Pattern.compile("[A-Za-z0-9_./-]+");
+        final Pattern envKeyRe = Pattern.compile("[A-Za-z_][A-Za-z0-9_]*");
+        if (bin == null || bin.trim().isEmpty() || bin.startsWith("-") || !binRe.matcher(bin).matches()) {
+            emitCommandDone(requestId, -1, new byte[0], false, 0, "Invalid executable name");
+            return;
+        }
+        if (argsJson != null && argsJson.getBytes(StandardCharsets.UTF_8).length > 512 * 1024) {
+            emitCommandDone(requestId, -1, new byte[0], false, 0, "Arguments are too long");
+            return;
+        }
+        if (!installer.isInstalled()) {
+            emitCommandDone(requestId, -1, new byte[0], false, 0, "Linux runtime is not installed");
+            return;
+        }
+        final List<String> extraArgs = new ArrayList<>();
+        final List<String> extraEnv = new ArrayList<>();
+        try {
+            JSONArray parsedArgs = new JSONArray(argsJson == null || argsJson.isEmpty() ? "[]" : argsJson);
+            for (int i = 0; i < parsedArgs.length(); i++) {
+                Object raw = parsedArgs.get(i);
+                if (!(raw instanceof String) || !isSafeArgvValue((String) raw)) {
+                    emitCommandDone(requestId, -1, new byte[0], false, 0, "Invalid argument at index " + i);
+                    return;
+                }
+                extraArgs.add((String) raw);
+            }
+            JSONObject parsedEnv = new JSONObject(envJson == null || envJson.isEmpty() ? "{}" : envJson);
+            Iterator<String> envKeys = parsedEnv.keys();
+            while (envKeys.hasNext()) {
+                String key = envKeys.next();
+                if (!envKeyRe.matcher(key).matches()
+                        || key.equals("PATH") || key.equals("HOME")
+                        || key.equals("LD_PRELOAD") || key.equals("LD_LIBRARY_PATH")
+                        || key.startsWith("PROOT_")) {
+                    emitCommandDone(requestId, -1, new byte[0], false, 0, "Invalid environment key: " + key);
+                    return;
+                }
+                Object rawVal = parsedEnv.opt(key);
+                if (!(rawVal instanceof String) || !isSafeEnvValue((String) rawVal)) {
+                    emitCommandDone(requestId, -1, new byte[0], false, 0, "Invalid environment value for " + key);
+                    return;
+                }
+                extraEnv.add(key + "=" + rawVal);
+            }
+        } catch (Exception parseError) {
+            emitCommandDone(requestId, -1, new byte[0], false, 0, "Malformed argv request");
+            return;
+        }
+        if (stdinText != null && stdinText.getBytes(StandardCharsets.UTF_8).length > 512 * 1024) {
+            emitCommandDone(requestId, -1, new byte[0], false, 0, "Standard input is too long");
+            return;
+        }
+
+        commands.execute(() -> {
+            long started = System.currentTimeMillis();
+            Process process = null;
+            boolean truncated = false;
+            int code = -1;
+            ByteArrayOutputStream output = new ByteArrayOutputStream();
+            try {
+                installer.writeResolvConf();
+                boolean useWorkspace = projectId != null && !projectId.isEmpty();
+                String workDir = useWorkspace ? "/workspace" : "/root";
+                List<String> cmd = new ArrayList<>();
+                for (String part : LinuxSession.prootPrefix(installer, workDir)) cmd.add(part);
+                if (useWorkspace) {
+                    File workspace = installer.workspaceFor(projectId);
+                    cmd.add("-b");
+                    cmd.add(workspace.getAbsolutePath() + ":/workspace");
+                }
+                cmd.add("/usr/bin/env");
+                cmd.add("-i");
+                cmd.add("HOME=/root");
+                cmd.add("TERM=" + (streaming ? "xterm-256color" : "dumb"));
+                cmd.add("LANG=C.UTF-8");
+                cmd.add("LC_ALL=C.UTF-8");
+                cmd.add("PATH=/root/.npm-global/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+                cmd.addAll(extraEnv);
+                cmd.add(bin.trim());
+                cmd.addAll(extraArgs);
+
+                ProcessBuilder builder = new ProcessBuilder(cmd);
+                builder.redirectErrorStream(true);
+                LinuxSession.applyProotEnvironment(builder, installer);
+                process = builder.start();
+                if (stdinText != null) {
+                    try {
+                        if (!stdinText.isEmpty()) {
+                            process.getOutputStream().write(stdinText.getBytes(StandardCharsets.UTF_8));
+                        }
+                    } finally {
+                        try { process.getOutputStream().close(); } catch (IOException ignored) { }
+                    }
+                }
+                if (streaming && requestId != null) activeStreams.put(requestId, process);
+                final Process runningProcess = process;
+                Thread watchdog = new Thread(() -> {
+                    try {
+                        Thread.sleep(streaming ? 600_000L : 120_000L);
+                        runningProcess.destroy();
+                    } catch (InterruptedException ignored) { }
+                }, "pdl-linux-argv-timeout");
+                watchdog.setDaemon(true);
+                watchdog.start();
+
+                InputStream in = process.getInputStream();
+                byte[] buffer = new byte[4096];
+                int read;
+                while ((read = in.read(buffer)) != -1) {
+                    if (streaming && requestId != null) {
+                        String chunk = new String(buffer, 0, read, StandardCharsets.UTF_8);
+                        JSONObject chunkPayload = new JSONObject();
+                        try {
+                            chunkPayload.put("id", requestId);
+                            chunkPayload.put("text", chunk);
+                        } catch (Exception ignored) { }
+                        sink.emit("cmd-chunk", chunkPayload);
+                    }
+                    if (output.size() + read <= MAX_COMMAND_BYTES) {
+                        output.write(buffer, 0, read);
+                    } else if (!truncated) {
+                        int room = MAX_COMMAND_BYTES - output.size();
+                        if (room > 0) output.write(buffer, 0, room);
+                        truncated = true;
+                    }
+                }
+                code = process.waitFor();
+                watchdog.interrupt();
+            } catch (Exception e) {
+                try {
+                    output.write(("\n[" + friendly(e) + "]\n").getBytes(StandardCharsets.UTF_8));
+                } catch (IOException ignored) { }
+            } finally {
+                if (streaming && requestId != null) activeStreams.remove(requestId);
+                if (process != null) process.destroy();
+            }
+            emitCommandDone(requestId, code, output.toByteArray(), truncated,
+                    System.currentTimeMillis() - started, null);
+        });
+    }
+
+    private static boolean isSafeArgvValue(String value) {
+        if (value == null) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\0') return false;
+            if (c != '\n' && c != '\r' && c != '\t' && ((c < 0x20) || c == 0x7f)) return false;
+        }
+        return true;
+    }
+
+    private static boolean isSafeEnvValue(String value) {
+        if (value == null) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\0' || c < 0x20 || c == 0x7f) return false;
+        }
+        return true;
     }
 
     private void emitCommandDone(String requestId, int code, byte[] output, boolean truncated,

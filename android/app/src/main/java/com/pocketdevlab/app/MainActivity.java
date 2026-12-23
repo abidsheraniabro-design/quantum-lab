@@ -643,6 +643,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public void linuxRunArgvCommand(String bin, String argsJson, String envJson, String stdinText, String requestId) {
+            if (linuxManager != null) linuxManager.runArgvCommand(bin, argsJson, envJson, stdinText, requestId);
+        }
+
+        @JavascriptInterface
+        public void linuxRunStreamArgv(String bin, String argsJson, String envJson, String stdinText, String requestId) {
+            if (linuxManager != null) linuxManager.runStreamArgv(bin, argsJson, envJson, stdinText, requestId);
+        }
+
+        @JavascriptInterface
         public void linuxCancelCommand(String requestId) {
             if (linuxManager != null) linuxManager.cancelCommand(requestId);
         }

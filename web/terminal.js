@@ -764,6 +764,123 @@
     }
   }
 
+  function assertSafeArgv(argv, { allowNewlines = false } = {}) {
+    if (!Array.isArray(argv) || !argv.length) throw new Error('argv must be a non-empty array');
+    const controlRe = allowNewlines ? /[\x00-\x08\x0b\x0c\x0e-\x1f\x7f]/ : /[\x00-\x1f\x7f]/;
+    return argv.map((arg, i) => {
+      if (typeof arg !== 'string') throw new TypeError(`argv[${i}] must be a string`);
+      if (arg.includes('\0')) throw new Error(`argv[${i}] contains a NUL byte`);
+      if (controlRe.test(arg)) throw new Error(`argv[${i}] contains disallowed control characters`);
+      return arg;
+    });
+  }
+
+  function assertSafeEnv(env) {
+    const clean = {};
+    for (const [key, value] of Object.entries(env || {})) {
+      if (!/^[A-Za-z_][A-Za-z0-9_]*$/.test(key)) throw new Error(`Invalid environment key: ${key}`);
+      if (/^(PATH|HOME|LD_PRELOAD|LD_LIBRARY_PATH|PROOT_.*)$/.test(key)) {
+        throw new Error(`Environment key not allowed: ${key}`);
+      }
+      const val = String(value);
+      if (val.includes('\0') || /[\x00-\x1f\x7f]/.test(val)) {
+        throw new Error(`Environment value for ${key} contains control characters`);
+      }
+      clean[key] = val;
+    }
+    return clean;
+  }
+
+  function runNativeStreamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+    let cleanArgs;
+    let cleanEnv;
+    try {
+      cleanArgs = assertSafeArgv(argv, { allowNewlines });
+      cleanEnv = assertSafeEnv(env);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    let reqId = '';
+    const promise = new Promise((resolve, reject) => {
+      const client = nativeClient();
+      if (!client || typeof client.linuxRunStreamArgv !== 'function') {
+        reject(new Error('Native argv streaming runner is only available in the Android APK'));
+        return;
+      }
+      if (!runtime.native.installed) {
+        reject(new Error('Install the Linux runtime first'));
+        return;
+      }
+      reqId = 'a' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const timer = setTimeout(() => {
+        runtime.native.pendingCommands.delete(reqId);
+        try { client.linuxCancelCommand?.(reqId); } catch { /* ignore */ }
+        reject(new Error('Command timed out'));
+      }, timeoutMs);
+      runtime.native.pendingCommands.set(reqId, { resolve, reject, timer, onChunk });
+      try {
+        client.linuxRunStreamArgv(
+          cleanArgs[0],
+          JSON.stringify(cleanArgs.slice(1)),
+          JSON.stringify(cleanEnv),
+          stdinText == null ? '' : String(stdinText),
+          reqId
+        );
+      } catch (error) {
+        clearTimeout(timer);
+        runtime.native.pendingCommands.delete(reqId);
+        reject(error);
+      }
+    });
+    promise.requestId = reqId;
+    promise.cancel = () => {
+      if (!reqId) return;
+      try { nativeClient()?.linuxCancelCommand?.(reqId); } catch { /* ignore */ }
+    };
+    return promise;
+  }
+
+  function runArgvChecked(argv, { timeoutMs = 150000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+    let cleanArgs;
+    let cleanEnv;
+    try {
+      cleanArgs = assertSafeArgv(argv, { allowNewlines });
+      cleanEnv = assertSafeEnv(env);
+    } catch (error) {
+      return Promise.reject(error);
+    }
+    return new Promise((resolve, reject) => {
+      const client = nativeClient();
+      if (!client || typeof client.linuxRunArgvCommand !== 'function') {
+        reject(new Error('Native argv runner is only available in the Android APK'));
+        return;
+      }
+      if (!runtime.native.installed) {
+        reject(new Error('Install the Linux runtime first'));
+        return;
+      }
+      const id = 'v' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
+      const timer = setTimeout(() => {
+        runtime.native.pendingCommands.delete(id);
+        reject(new Error('Command timed out'));
+      }, timeoutMs);
+      runtime.native.pendingCommands.set(id, { resolve, reject, timer });
+      try {
+        client.linuxRunArgvCommand(
+          cleanArgs[0],
+          JSON.stringify(cleanArgs.slice(1)),
+          JSON.stringify(cleanEnv),
+          stdinText == null ? '' : String(stdinText),
+          id
+        );
+      } catch (error) {
+        clearTimeout(timer);
+        runtime.native.pendingCommands.delete(id);
+        reject(error);
+      }
+    });
+  }
+
   function runNativeCommand(command) {
     return new Promise((resolve, reject) => {
       const client = nativeClient();
@@ -1672,6 +1789,8 @@
     installLinux: installLinuxRuntime,
     runNativeCommand,
     runNativeStreamCommand,
+    runNativeStreamArgv,
+    runArgvChecked,
     runCommand,
     syncWorkspace: syncNativeWorkspace,
     linuxStatus: refreshNativeStatus,
