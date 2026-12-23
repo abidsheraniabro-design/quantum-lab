@@ -36,8 +36,14 @@
 ## CI / release
 
 - Branch: `feat/v1.5.6-browser-tool-calling`
-- CI run IDs and APK checksums: to be filled after branch CI completes.
-- Tag: `v1.5.6` (feature branch commit; not merged to `main` until phone-tested).
+- Code commit CI (`4a5e6aa28691a72a74de2c364f711592f41fce18`):
+  - Tests run `51292671361` — **success** (Web JS syntax check + `npm test`: 75/75 passed)
+  - Android APK run `51292681231` — **success** (debug + signed release APK built, pinned cert verified)
+  - Android artifact (`pocket-dev-lab-33`, checksums verified with `sha256sum -c`):
+    - `pocket-dev-lab-release.apk` — 55,349,470 bytes, SHA-256 `e835f1df651de029592018a53bf0041903e5ca675c32384671d6f03aa049ec03`
+    - `pocket-dev-lab-debug.apk` — SHA-256 `b5a4687f1789add29c9613097c8c0ecbe321025360a149a92d0fb0cf20d6cd85`
+- Existing release `apk-latest` asset remains the `main` build from `c681ace` (Gemini model fix only): 55,349,470 bytes, SHA-256 `fdcf112e5c174a5b529a559d6e8f56eebbe8b5defa932fd25376120b7ba62511`. Feature-branch Android CI does not publish to `apk-latest`.
+- Tag: `v1.5.6` on the tested feature-branch commit; not merged to `main` until phone-tested.
 - Do not merge to `main` until phone testing completes.
 
 ## Unverified (phone/live runtime)
