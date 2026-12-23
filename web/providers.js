@@ -404,6 +404,23 @@
       docsUrl: 'https://opencode.ai/docs'
     },
     {
+      id: 'agy-cli',
+      name: 'Antigravity CLI (agy)',
+      tier: 'free',
+      tierLabel: 'CLI · Google',
+      isHarness: true,
+      requiresKey: false,
+      keyPlaceholder: 'Browser Google sign-in or GEMINI_API_KEY',
+      baseUrl: 'local://ubuntu-proot/agy',
+      pricing: 'Sign in with Google in the browser or use a GEMINI_API_KEY alternative.',
+      rateLimits: 'Google account / plan dependent',
+      capabilities: ['browser-oauth', 'code', 'agentic', 'google'],
+      models: [
+        { id: 'default', label: 'Antigravity Default', ctx: 'CLI', free: true }
+      ],
+      docsUrl: 'https://antigravity.google/docs/cli'
+    },
+    {
       id: 'custom-openai',
       name: 'Custom OpenAI-compatible',
       tier: 'local',
@@ -1153,7 +1170,15 @@
         });
       } catch (err) {
         if (err?.name === 'AbortError') throw err;
-        if (err?.code === 'CONFIRMATION_CANCELLED' || /confirmation cancelled/i.test(String(err?.message || ''))) throw err;
+        const code = String(err?.code || '');
+        if (err?.setupRequired
+            || code === 'CONFIRMATION_CANCELLED'
+            || code === 'CLI_NOT_INSTALLED'
+            || code === 'CLI_NOT_SIGNED_IN'
+            || code === 'ENV_NOT_INSTALLED'
+            || /confirmation cancelled/i.test(String(err?.message || ''))) {
+          throw err;
+        }
         if (emitted) throw err;
         // Bridge unavailable or unsupported for this CLI: fall back to the
         // safe argv-based harness path below (shell-free since v1.5.1).
