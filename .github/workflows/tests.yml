@@ -34,11 +34,5 @@ jobs:
       - name: Syntax check
         run: for f in web/*.js; do node --check "$f"; done
 
-      - name: Core tests
-        run: node tests/core.test.mjs
-
-      - name: Native bundle checks
-        run: node --test tests/native-bundle.test.mjs
-
-      - name: Terminal backend end-to-end tests
-        run: node tests/terminal-server.test.mjs
+      - name: Full test suite
+        run: npm test
