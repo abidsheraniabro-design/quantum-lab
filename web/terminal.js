@@ -1764,6 +1764,11 @@
     });
     window.addEventListener('resize', () => fitNow());
     window.addEventListener('orientationchange', () => setTimeout(fitNow, 220));
+    const onVisualViewportResize = () => fitNow();
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      // The mobile keyboard resizes the visual viewport; refit the terminal.
+      window.visualViewport.addEventListener('resize', onVisualViewportResize);
+    }
     window.addEventListener('pdl:workspace-reload', scheduleNativeSync);
     refreshNativeStatus();
   }

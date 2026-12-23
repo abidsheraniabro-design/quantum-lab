@@ -4,6 +4,8 @@ import android.content.Context;
 import android.util.Base64;
 import android.util.Log;
 
+import com.pocketdevlab.app.MobileOptimizationService;
+
 import org.json.JSONArray;
 import org.json.JSONObject;
 
@@ -55,6 +57,7 @@ public final class LinuxManager {
 
     public LinuxManager(Context context, EventSink sink) {
         this.context = context.getApplicationContext();
+        MobileOptimizationService.init(this.context);
         this.sink = sink;
         this.installer = new LinuxInstaller(this.context);
         this.session = new LinuxSession(this.context, installer, sink);
@@ -427,6 +430,7 @@ public final class LinuxManager {
             emitCommandDone(requestId, -1, new byte[0], false, 0, "Linux runtime is not installed");
             return;
         }
+        MobileOptimizationService.startWork("runStreamCommand:" + (requestId == null ? "-" : requestId));
         commands.execute(() -> {
             long started = System.currentTimeMillis();
             Process process = null;
@@ -499,6 +503,7 @@ public final class LinuxManager {
             } finally {
                 if (requestId != null) activeStreams.remove(requestId);
                 if (process != null) process.destroy();
+                MobileOptimizationService.stopWork();
             }
             emitCommandDone(requestId, code, output.toByteArray(), truncated,
                     System.currentTimeMillis() - started, null);
@@ -574,6 +579,9 @@ public final class LinuxManager {
             return;
         }
 
+        if (streaming) {
+            MobileOptimizationService.startWork("runStreamArgv:" + (requestId == null ? "-" : requestId));
+        }
         commands.execute(() -> {
             long started = System.currentTimeMillis();
             Process process = null;
@@ -656,6 +664,9 @@ public final class LinuxManager {
             } finally {
                 if (streaming && requestId != null) activeStreams.remove(requestId);
                 if (process != null) process.destroy();
+                if (streaming) {
+                    MobileOptimizationService.stopWork();
+                }
             }
             emitCommandDone(requestId, code, output.toByteArray(), truncated,
                     System.currentTimeMillis() - started, null);

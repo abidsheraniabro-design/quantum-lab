@@ -77,6 +77,8 @@ public class MainActivity extends Activity {
     private static final int REQ_EXPORT_FILE = 4128;
     private static final int REQ_GMAIL_PICKER = 4129;
     private static final String UPDATE_CHANNEL = "quantum_lab_updates";
+    private static final String AGENT_WORKING_CHANNEL = "pdl_agent_working";
+    private static final int AGENT_WORKING_NOTIFICATION_ID = 4502;
 
     private static final String KEYSTORE_PROVIDER = "AndroidKeyStore";
     private static final String KEY_ALIAS = "pdl_vault_aes_v1";
@@ -394,7 +396,7 @@ public class MainActivity extends Activity {
                 obj.put("sdkInt", Build.VERSION.SDK_INT);
                 obj.put("release", Build.VERSION.RELEASE);
                 obj.put("model", Build.MODEL);
-                obj.put("versionName", "1.5.4");
+                obj.put("versionName", "1.5.5");
                 obj.put("keystore", "AndroidKeyStore-AES256-GCM");
                 return obj.toString();
             } catch (Exception e) {
@@ -620,6 +622,44 @@ public class MainActivity extends Activity {
                 manager.notify(1401, builder.build());
             });
             return true;
+        }
+
+        /* ---------------- mobile optimization (foreground service + wake lock) ---------------- */
+
+        @JavascriptInterface
+        public void mobileOptimizationStart(String reason) {
+            MobileOptimizationService.startWork(reason);
+        }
+
+        @JavascriptInterface
+        public void mobileOptimizationStop() {
+            MobileOptimizationService.stopWork();
+        }
+
+        /* ---------------- agent working notification ---------------- */
+
+        @JavascriptInterface
+        public void notifyAgentWorking(boolean working) {
+            runOnUiThread(() -> {
+                NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
+                if (manager == null) return;
+                if (working) {
+                    NotificationChannel channel = new NotificationChannel(
+                            AGENT_WORKING_CHANNEL, "Quantum Lab agents", NotificationManager.IMPORTANCE_LOW);
+                    manager.createNotificationChannel(channel);
+                    Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
+                            ? new Notification.Builder(MainActivity.this, AGENT_WORKING_CHANNEL)
+                            : new Notification.Builder(MainActivity.this);
+                    builder.setSmallIcon(android.R.drawable.ic_dialog_info)
+                            .setContentTitle("Quantum Lab")
+                            .setContentText("An agent is actively working")
+                            .setOngoing(true)
+                            .setAutoCancel(false);
+                    manager.notify(AGENT_WORKING_NOTIFICATION_ID, builder.build());
+                } else {
+                    manager.cancel(AGENT_WORKING_NOTIFICATION_ID);
+                }
+            });
         }
 
         /* ---------------- bundled Linux runtime (PRoot) ---------------- */

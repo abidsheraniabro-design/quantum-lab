@@ -1,5 +1,16 @@
 # Changelog
 
+## [1.5.5] — 2026-12-23
+
+### Added
+- Added `MobileOptimizationService.java`, an Android foreground service with a notification and `PARTIAL_WAKE_LOCK` during long CLI runs, registered in `AndroidManifest.xml` with `FOREGROUND_SERVICE` and `WAKE_LOCK` permissions. `LinuxManager` starts it before streaming commands (`runStreamCommand` / `runArgvInternal` streaming paths) and stops it in the command `finally` block; `MainActivity.NativeBridge` exposes `mobileOptimizationStart` / `mobileOptimizationStop`.
+- Wired `web/agents.js` to `window.PDNative.notifyAgentWorking(true|false)` based on `runtime.busy` and non-idle `runtime.agentStatuses`; `MainActivity.NativeBridge.notifyAgentWorking` posts or clears a persistent agent-working notification.
+- Added a `visualViewport` resize listener in `web/terminal.js` (`mount`) so the terminal refits when the mobile keyboard changes the viewport.
+- Bumped version strings to 1.5.5 across `package.json`, `android/app/build.gradle`, `MainActivity.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/index.html`, `web/updater.js`, and the wiring tests. Added `tests/mobile-optimization.test.mjs` to `npm test`.
+
+### Not verified
+- Real-device foreground service, wake-lock retention, notification delivery, and keyboard reflow behavior (CI compiles the Java sources and runs static/JS wiring checks only).
+
 ## [1.5.4] — 2026-12-23
 
 ### Added

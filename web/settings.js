@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.4';
+  const APP_VERSION = '1.5.5';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -631,6 +631,20 @@
     `;
   }
 
+  function sectionOpencodeConfig() {
+    return `
+      <p class="set-lede">Import or export the project-root opencode.json, which defines the provider chain, model ids and base URLs.</p>
+      ${card('opencode.json', `
+        <p class="set-hint">Import reads ./opencode.json via fetch. Export downloads the file as a blob.</p>
+        <div class="set-actions">
+          <button type="button" class="btn ghost sm" data-set-action="import-opencode-config">Import ./opencode.json</button>
+          <button type="button" class="btn ghost sm" data-set-action="export-opencode-config">Export opencode.json</button>
+        </div>
+      `)}
+      ${note('The config file lives at the project root: ./opencode.json')}
+    `;
+  }
+
   function sectionDataProtection() {
     return `
       <p class="set-lede">Protect local Linux data, projects and chats from accidental wipe, and reclaim space safely.</p>
@@ -965,6 +979,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.5', 'NEW', 'Mobile optimization proxy', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow when the mobile keyboard resizes the viewport.'],
       ['1.5.4', 'NEW', 'In-app APK self-update', 'Updater state machine wired to the app shell, Settings, and native AppUpdater bridge with SHA-256 checksum + signing-certificate verification, PackageInstaller in-place install (Android 10+), FileProvider fallback (pre-Android 10), and actionable key-mismatch guidance.'],
       ['1.5.3', 'NEW', 'Persistent CLI bridge', 'Long-lived stdio CLI bridge with line-delimited JSON, Claude stream-json adapter, native first-use approval, PRoot CliBridge wiring, and safe harness fallback.'],
       ['1.5.2', 'NEW', 'Agent-driven browser control', 'Browser agent is wired into the app shell, service worker, and Android WebView bridge with native approval dialogs, blocked dangerous URL schemes, and a visible Stop banner.'],
@@ -1061,6 +1076,7 @@
 
     { id: 'backups', title: 'Backups & Restore', subtitle: 'Settings, projects, chats and ZIPs', icon: 'download', group: 'Data & privacy', render: sectionBackups, badge: () => 'Local' },
     { id: 'data-protection', title: 'Data Loss Protection', subtitle: 'Space manager and factory reset', icon: 'database', group: 'Data & privacy', render: sectionDataProtection, badge: () => 'Safe reset' },
+    { id: 'opencode-config', title: 'opencode.json', subtitle: 'Import/Export the project provider config', icon: 'terminal', group: 'Data & privacy', render: sectionOpencodeConfig, badge: () => './opencode.json' },
 
     { id: 'jarvis', title: 'Jarvis', subtitle: 'Hands-free voice control of the app', icon: 'play', group: 'Assistant', render: sectionJarvis, badge: () => prefs.jarvis.enabled ? 'On' : 'Off' },
 
@@ -1079,7 +1095,7 @@
     ['Connectivity', ['servers', 'mcp', 'github', 'adb', 'android-automation']],
     ['Agents & models', ['agents', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page']],
     ['Tools & runtime', ['plugins', 'slash', 'skills', 'terminal', 'commands', 'diagnostics']],
-    ['Data & privacy', ['backups', 'data-protection']],
+    ['Data & privacy', ['backups', 'data-protection', 'opencode-config']],
     ['Assistant', ['jarvis']],
     ['Linux runtime', ['termux', 'termux-api', 'x11', 'rea', 'android-dev']],
     ['System', ['changelog', 'about']]
@@ -1248,6 +1264,8 @@
       case 'export-backup': exportBackup(); break;
       case 'import-backup': $('#backupFile')?.click(); break;
       case 'export-project': exportProject(); break;
+      case 'import-opencode-config': await importOpencodeConfig(); break;
+      case 'export-opencode-config': await exportOpencodeConfig(); break;
       case 'clear-cache': clearCache(); break;
       case 'factory-reset': factoryReset(); break;
       case 'jarvis-listen': startListening(); break;
@@ -1535,6 +1553,60 @@
       await window.PDLVault.exportProjectZip(id, project?.name || 'project');
       notify('Project ZIP downloaded');
     } catch (err) { notify(err?.message || 'ZIP export failed'); }
+  }
+
+  /* ---------------- opencode.json import / export ---------------- */
+
+  const OPENCODE_CONFIG_PATH = './opencode.json';
+
+  function defaultOpencodeConfig() {
+    return {
+      providerChain: ['gemini', 'deepseek', 'claude-cli'],
+      models: { gemini: 'gemini-2.5-flash', deepseek: 'deepseek-chat', 'claude-cli': 'sonnet' },
+      baseUrls: {
+        gemini: 'https://generativelanguage.googleapis.com/v1beta',
+        deepseek: 'https://api.deepseek.com',
+        'claude-cli': 'local://ubuntu-proot/claude'
+      }
+    };
+  }
+
+  async function fetchOpencodeConfig() {
+    const res = await fetch(OPENCODE_CONFIG_PATH);
+    if (!res.ok) throw new Error(`Could not load ${OPENCODE_CONFIG_PATH} (HTTP ${res.status})`);
+    return res.json();
+  }
+
+  function applyOpencodeConfig(data) {
+    if (!data || !Array.isArray(data.providerChain)) throw new Error('opencode.json must include a providerChain array');
+    for (const id of data.providerChain) {
+      if (data.models && data.models[id]) window.PDLProviders?.saveConfig?.(id, { customModel: data.models[id] });
+      if (data.baseUrls && data.baseUrls[id]) window.PDLProviders?.saveConfig?.(id, { baseUrl: data.baseUrls[id] });
+    }
+    // The provider chain also drives the failover order.
+    const routing = window.PDLProviders?.loadAgentRouting?.() || {};
+    routing.fallbackOrder = data.providerChain;
+    if (window.PDLProviders?.saveAgentRouting) window.PDLProviders.saveAgentRouting(routing);
+    notify('opencode.json imported');
+  }
+
+  async function importOpencodeConfig() {
+    try {
+      const data = await fetchOpencodeConfig();
+      applyOpencodeConfig(data);
+    } catch (err) { notify(err?.message || 'Import failed'); }
+  }
+
+  async function exportOpencodeConfig() {
+    let text = null;
+    try {
+      const res = await fetch(OPENCODE_CONFIG_PATH);
+      if (res.ok) text = await res.text();
+    } catch { /* ignore */ }
+    if (!text) text = JSON.stringify(defaultOpencodeConfig(), null, 2);
+    // Blob download: the browser creates an object URL from a Blob.
+    download('opencode.json', 'application/json', text);
+    notify('opencode.json exported');
   }
 
   /* ---------------- data protection ---------------- */

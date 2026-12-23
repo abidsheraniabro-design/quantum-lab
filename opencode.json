@@ -1,0 +1,5 @@
+{
+  "providerChain": ["gemini", "deepseek", "claude-cli"],
+  "models": { "gemini": "gemini-2.5-flash", "deepseek": "deepseek-chat", "claude-cli": "sonnet" },
+  "baseUrls": { "gemini": "https://generativelanguage.googleapis.com/v1beta", "deepseek": "https://api.deepseek.com", "claude-cli": "local://ubuntu-proot/claude" }
+}

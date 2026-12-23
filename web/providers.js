@@ -430,6 +430,25 @@
     return `provider.key.${providerId}`;
   }
 
+  /* ---------------- provider failover ---------------- */
+
+  const DEFAULT_FALLBACK_ORDER = ['deepseek', 'claude-cli'];
+
+  /* Ordered failover chain for a provider: the requested provider first,
+     then the fallback order entries that are not already present. */
+  function getFailoverOrder(providerId) {
+    const routing = loadAgentRouting();
+    const fallbacks = (Array.isArray(routing.fallbackOrder) && routing.fallbackOrder.length)
+      ? routing.fallbackOrder
+      : DEFAULT_FALLBACK_ORDER;
+    const order = [providerId];
+    for (const id of fallbacks) {
+      if (id === providerId || order.includes(id)) continue;
+      order.push(id);
+    }
+    return order;
+  }
+
   function loadConfigs() {
     try { return JSON.parse(localStorage.getItem(CONFIG_KEY) || '{}'); } catch { return {}; }
   }
@@ -468,10 +487,10 @@
         developer: { ...DEFAULT_AGENT_ROUTING.developer, ...(raw.developer || {}) },
         debugger: { ...DEFAULT_AGENT_ROUTING.debugger, ...(raw.debugger || {}) },
         tester: { ...DEFAULT_AGENT_ROUTING.tester, ...(raw.tester || {}) },
-        fallbackOrder: Array.isArray(raw.fallbackOrder) ? raw.fallbackOrder : ['gemini', 'openrouter', 'groq', 'github-models', 'ollama']
+        fallbackOrder: Array.isArray(raw.fallbackOrder) ? raw.fallbackOrder : DEFAULT_FALLBACK_ORDER
       };
     } catch {
-      return { ...DEFAULT_AGENT_ROUTING, fallbackOrder: ['gemini', 'openrouter', 'groq', 'github-models', 'ollama'] };
+      return { ...DEFAULT_AGENT_ROUTING, fallbackOrder: [...DEFAULT_FALLBACK_ORDER] };
     }
   }
 
@@ -830,32 +849,23 @@
   }
 
   async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, skipFallback = false }) {
-    try {
-      return await callSingleProvider({ providerId, model, messages, system, maxTokens, temperature });
-    } catch (primaryErr) {
-      if (skipFallback) throw primaryErr;
-      const routing = loadAgentRouting();
-      const fallbacks = (routing.fallbackOrder || []).filter((id) => id !== providerId);
-      for (const fbId of fallbacks) {
-        const fbState = getProviderState(fbId);
-        if (!fbState || !fbState.connected) continue;
-        try {
-          const out = await callSingleProvider({
-            providerId: fbId,
-            model: fbState.customModel || fbState.models[0]?.id,
-            messages,
-            system,
-            maxTokens,
-            temperature
-          });
-          out.fallbackFrom = providerId;
-          return out;
-        } catch {
-          // try next fallback
+    const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
+    let primaryErr = null;
+    for (const pid of order) {
+      try {
+        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature });
+        if (pid !== providerId) out.fallbackFrom = providerId;
+        return out;
+      } catch (err) {
+        if (pid === providerId) {
+          if (skipFallback) throw err;
+          primaryErr = err;
         }
+        // The provider failed (rate limit, CORS, HTTP error, or any thrown
+        // error) — continue with the next provider in the failover order.
       }
-      throw primaryErr;
     }
+    throw primaryErr || new Error(`No provider in the failover chain succeeded for ${providerId}`);
   }
 
   /* ---------------- streaming ---------------- */
@@ -1025,8 +1035,42 @@
     return { text, reasoning, providerId, model: modelId, usage };
   }
 
-  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, onDelta, signal }) {
-    return streamSingleProvider({ providerId, model, messages, system, maxTokens, temperature, onDelta, signal });
+  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, onDelta, signal, skipFallback = false }) {
+    const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
+    let primaryErr = null;
+    for (const pid of order) {
+      // Buffer deltas from this provider; they are only emitted once the
+      // provider has succeeded, so a mid-stream failure can discard them.
+      const deltas = [];
+      let res;
+      try {
+        res = await streamSingleProvider({
+          providerId: pid,
+          model,
+          messages,
+          system,
+          maxTokens,
+          temperature,
+          onDelta: (delta, meta) => { if (delta) deltas.push({ delta, meta: meta || {} }); },
+          signal
+        });
+      } catch (err) {
+        if (err && err.name === 'AbortError') throw err;
+        if (pid === providerId) {
+          if (skipFallback) throw err;
+          primaryErr = err;
+        }
+        // The provider failed (rate limit, CORS, HTTP error, or any thrown
+        // error, including mid-stream read errors) — discard its deltas
+        // and try the next provider in the failover order.
+        continue;
+      }
+      for (const d of deltas) {
+        if (onDelta) onDelta(d.delta, d.meta);
+      }
+      return res;
+    }
+    throw primaryErr || new Error(`No provider in the failover chain could stream for ${providerId}`);
   }
 
   async function getConnectedProviders() {
@@ -1045,6 +1089,8 @@
 
   window.PDLProviders = {
     PROVIDERS,
+    DEFAULT_FALLBACK_ORDER,
+    getFailoverOrder,
     getProviderMeta,
     getProviderState,
     saveConfig,

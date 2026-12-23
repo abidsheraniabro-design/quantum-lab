@@ -60,8 +60,21 @@
     listeners: new Set()
   };
 
+  function agentIsWorking() {
+    if (runtime.busy) return true;
+    const statuses = runtime.agentStatuses || {};
+    return Object.keys(statuses).some((id) => statuses[id] !== 'idle');
+  }
+
+  function syncAgentWorkingNotification() {
+    const native = window.PDNative;
+    if (!native || typeof native.notifyAgentWorking !== 'function') return;
+    native.notifyAgentWorking(agentIsWorking());
+  }
+
   function emit() {
     runtime.listeners.forEach((fn) => { try { fn(); } catch { /* ignore */ } });
+    syncAgentWorkingNotification();
   }
 
   function onUpdate(fn) {
@@ -225,6 +238,7 @@
 
     runtime.busy = true;
     emit();
+    syncAgentWorkingNotification();
 
     const thread = loadThread(projectId);
     thread.push({
@@ -310,6 +324,7 @@
       Object.keys(runtime.agentStatuses).forEach((k) => { runtime.agentStatuses[k] = 'idle'; });
       runtime.busy = false;
       emit();
+      syncAgentWorkingNotification();
     }
   }
 

@@ -2,7 +2,7 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## What is shipped (v1.5.4)
+## What is shipped (v1.5.5)
 
 ### Persistent CLI bridge (v1.5.3)
 - **Long-lived stdio bridge** — `server/cli-bridge.mjs` keeps one persistent child process per CLI (`claude`, `codex`, `opencode`, `gemini`) with `shell:false`, stdio pipes, newline-delimited JSON framing, request ids, `AbortController` timeouts, tool approval decisions, crash detection, malformed-line recovery, and clean shutdown.
@@ -16,7 +16,7 @@ An AI-powered software development laboratory for Android — streaming AI chat,
 ### In-app APK self-update (v1.5.4)
 - **State machine** — `web/updater.js` discovers releases, compares semver, parses `SHA256SUMS.txt`, verifies the APK checksum and signing certificate, and falls back to the release page in a browser when the Android bridge is unavailable.
 - **Native bridge** — `MainActivity.NativeBridge` exposes `updaterCheck`, `updaterDownload`, and `updaterVerifyAndInstall`, delegating to `AppUpdater.java`. Stage 1 downloads and verifies; stage 2 installs in place via `PackageInstaller.Session` on Android 10+, or via a `FileProvider` fallback on Android 8/9 and older.
-- **Signing-key check** — `PDL_KEYSTORE_BASE64` is set in CI secrets, and the v1.5.2, v1.5.3, and v1.5.4 APKs were verified to share the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`. `android.yml` now pins that certificate so a rotated key fails CI, guaranteeing the v1.5.4 build uses the same key for in-place updates. Self-update therefore works in-place.
+- **Signing-key check** — `PDL_KEYSTORE_BASE64` is set in CI secrets, and the v1.5.2, v1.5.3, and v1.5.4 APKs were verified to share the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`. `android.yml` now pins that certificate so a rotated key fails CI, guaranteeing the v1.5.5 build uses the same key for in-place updates. Self-update therefore works in-place.
 - **Actionable key mismatch** — a signing-key mismatch tells the user to uninstall because the signing key differs, after backing up/exporting data, and install the release APK manually.
 - **Not verified**: real-device self-update installation (requires a phone with Android 10+ and the install-unknown-apps setting).
 
