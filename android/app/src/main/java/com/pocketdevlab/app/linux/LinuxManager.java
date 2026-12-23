@@ -67,6 +67,14 @@ public final class LinuxManager {
         });
     }
 
+    LinuxInstaller cliInstaller() {
+        return installer;
+    }
+
+    String cliProjectId() {
+        return projectId;
+    }
+
     public String statusJson() {
         JSONObject json;
         try {

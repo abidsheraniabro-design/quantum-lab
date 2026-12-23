@@ -35,6 +35,7 @@ import android.widget.Toast;
 
 import androidx.core.content.FileProvider;
 
+import com.pocketdevlab.app.linux.CliBridge;
 import com.pocketdevlab.app.linux.LinuxManager;
 
 import org.json.JSONArray;
@@ -88,6 +89,7 @@ public class MainActivity extends Activity {
     private ValueCallback<Uri[]> filePathCallback;
     private byte[] pendingExportBytes;
     private LinuxManager linuxManager;
+    private CliBridge cliBridge;
     private BrowserController browserController;
 
     @Override
@@ -126,6 +128,7 @@ public class MainActivity extends Activity {
         WebView.setWebContentsDebuggingEnabled(debuggable);
 
         linuxManager = new LinuxManager(this, (event, payload) -> emitToWeb(event, payload));
+        cliBridge = new CliBridge(this, linuxManager, (event, payload) -> emitToWeb(event, payload));
         browserController = new BrowserController(this);
 
         webView.addJavascriptInterface(new NativeBridge(), "PDLNative");
@@ -172,6 +175,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (cliBridge != null) {
+            cliBridge.shutdown();
+            cliBridge = null;
+        }
         if (linuxManager != null) {
             linuxManager.shutdown();
             linuxManager = null;
@@ -662,6 +669,41 @@ public class MainActivity extends Activity {
         @JavascriptInterface
         public String linuxEnvStatus() {
             return linuxManager == null ? "{\"available\":false}" : linuxManager.getDevEnvironmentStatus();
+        }
+
+        private CliBridge ensureCliBridge() {
+            CliBridge bridge = cliBridge;
+            if (bridge == null && linuxManager != null) {
+                bridge = new CliBridge(MainActivity.this, linuxManager, (event, payload) -> emitToWeb(event, payload));
+                cliBridge = bridge;
+            }
+            return bridge;
+        }
+
+        @JavascriptInterface
+        public String linuxDiscoverCli(String cliId, String bin, String overridePath) {
+            CliBridge bridge = ensureCliBridge();
+            return bridge == null ? "{\"ok\":false,\"error\":\"CLI bridge unavailable\"}"
+                    : bridge.discoverCli(cliId, bin, overridePath);
+        }
+
+        @JavascriptInterface
+        public String linuxConfirmAndStartCli(String cliId, String path, String version, String mode) {
+            CliBridge bridge = ensureCliBridge();
+            return bridge == null ? "{\"ok\":false,\"error\":\"CLI bridge unavailable\"}"
+                    : bridge.confirmAndStartCli(cliId, path, version, mode);
+        }
+
+        @JavascriptInterface
+        public boolean linuxSendCliLine(String cliId, String reqId, String line) {
+            CliBridge bridge = ensureCliBridge();
+            return bridge != null && bridge.sendCliLine(cliId, reqId, line);
+        }
+
+        @JavascriptInterface
+        public void linuxStopCli(String cliId) {
+            CliBridge bridge = ensureCliBridge();
+            if (bridge != null) bridge.stopCli(cliId);
         }
 
         @JavascriptInterface

@@ -1,22 +1,37 @@
-# Quantum Lab v1.5.2 — Browser Control Wired
+# Changelog
 
-This release wires the agent-driven browser control that was previously dead code into the app shell, service worker, and Android native bridge.
+## [1.5.3] — 2026-12-23
 
-## What changed
-- **App shell** (`web/index.html`): `web/browser-agent.js` is now loaded before `app.js`.
-- **Offline cache** (`web/sw.js`): `./browser-agent.js` is included in the cached assets and the cache version is bumped to `ql-shell-v1.5.2`.
-- **Native bridge** (`MainActivity.java`): `NativeBridge.browserAgentCommand(actionJson)` delegates to a single `BrowserController` instance created with the Activity context (`new BrowserController(this)`) in `onCreate`.
-- **Approval gates and safety** (`BrowserController.java`):
-  - Session start requires a native Android confirmation dialog.
-  - Each navigation requires a native Android confirmation dialog showing the target URL.
-  - `file://`, `javascript:`, `data:`, `vbscript:`, and other non-http(s) schemes are rejected before `WebView.loadUrl` is called.
-  - A visible "AGENT" banner with a **Stop** button is shown while the controlled WebView is open; Stop clears the WebView to `about:blank` and destroys it.
-- **Tests** (`tests/browser-agent.test.mjs`): kept the v1.5.0 URL validation and fake-driver tests, and added a third wiring test that checks `index.html` script loading, `sw.js` caching, the `MainActivity.NativeBridge.browserAgentCommand` method, and `BrowserController` safety hooks. The default `npm test` script now includes this test file.
-- Version bumped to `1.5.2` across `package.json`, `android/app/build.gradle`, `web/app.js`, `web/sw.js`, `web/index.html`, and `web/settings.js`.
+### Added
+- Added `server/cli-bridge.mjs`: a real long-lived CLI bridge keeping one child process per CLI (`claude`, `codex`, `opencode`, `gemini`) with `shell:false`, stdio pipes, line-delimited JSON framing, request/response ids, `AbortController` timeouts, malformed-line error events, crash reporting/respawn, clean shutdown, and secret-stripped child environments.
+- Reworked `server/cli-adapter.mjs` into a pure protocol adapter: safe argv builders for Claude (`--print --input-format=stream-json --output-format=stream-json --verbose`, verified against CLI `--help`), Codex (`exec --json`, verified per-prompt), OpenCode (`run --format json`, verified per-prompt), and Gemini (`-p`, unverified); `agy`/`dsh` are not wrapped. Added Claude stream-json normalization and tool-approval decision handling.
+- Wired `web/cli-bridge.js` into `web/index.html`, `web/sw.js`, and `web/terminal.js` (`ql:cli-event` forwarding). `web/providers.js` now tries the bridge and falls back to the existing shell-free argv harness path when unavailable.
+- Added `CliBridge.java` and `MainActivity.NativeBridge` methods `linuxDiscoverCli`, `linuxConfirmAndStartCli`, `linuxSendCliLine`, and `linuxStopCli` running the persistent CLI inside Ubuntu/PRoot with a native first-use approval dialog showing binary path and version.
+- Added fake-CLI protocol tests (`tests/cli-bridge.test.mjs`) covering round-trip streaming, tool approval/denial, malformed lines, timeout, crash/respawn, env secret stripping, and shutdown, plus adapter/wiring tests (`tests/cli-bridge-wiring.test.mjs`). Included both in `npm test`.
 
-## Not included
-- CLI bridge, self-update, mobile optimization, and proxy-port features are untouched.
-- No new runtime dependencies.
+### Not verified
+- Real Claude/Codex/OpenCode/Gemini CLI process behavior and the native Android PRoot `CliBridge` runtime (dialogs, process IO, WebView event delivery) remain unverified. Gemini flags were not checked with `--help` because the binary was unavailable.
 
-## Not verified
-- Real Android WebView browser control (actual device dialogs, page automation, screenshots, and Stop button behavior) is unverified; only JS unit tests and static HTML/Java wiring checks run in CI.
+## [1.5.2] — 2026-12-23
+
+### Added
+- Wired agent-driven browser control into the app:
+  - `web/index.html` now loads `web/browser-agent.js`; `web/sw.js` caches it.
+  - `MainActivity.NativeBridge.browserAgentCommand` delegates to `BrowserController`, instantiated with the Activity context in `MainActivity.onCreate`.
+  - `BrowserController` shows native session and per-URL approval dialogs, displays the target URL, rejects `file://`, `javascript:`, `data:`, `vbscript:`, and other non-http(s) schemes before `WebView.loadUrl`, and provides a visible Stop banner that clears the WebView to `about:blank` and tears it down.
+- Added a third wiring test in `tests/browser-agent.test.mjs` and included the test file in the default `npm test` script.
+
+### Not verified
+- Runtime browser control on a real Android WebView (device-level dialogs, page automation, and Stop UI behavior) remains unverified; CI runs JS unit tests and static Java/HTML wiring checks only.
+
+## [1.5.1] — 2026-12-23
+
+### Security
+- Fixed shell-string interpolation in `web/harnesses.js` CLI harness flows. Prompts, models, sign-in steps, sign-out paths, and GitHub CLI login arguments now use explicit argv arrays instead of shell command strings.
+- Added a native argv execution bridge (`web/terminal.js`, `MainActivity.java`, `LinuxManager.java`) that runs commands directly with `ProcessBuilder` and no shell, validates argv/env inputs, and rejects NUL bytes and disallowed control characters.
+- Prompt and model validation rejects NUL bytes, control characters, embedded quotes in strict arguments, and Windows `%VAR%` expansion patterns. Prompt text is passed as a literal argument.
+- Added `tests/security-exec.test.mjs` to the default `npm test` script.
+
+## [1.4.1] — prior release
+- Added update notifications for old installed app versions.
+- Real signed Android APK builds, installable PWA, on-device Linux terminal, four-agent AI team, mobile IDE, GitHub Studio, and APK builder.

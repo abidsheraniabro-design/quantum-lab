@@ -2,7 +2,16 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## What is shipped (v1.5.2)
+## What is shipped (v1.5.3)
+
+### Persistent CLI bridge (v1.5.3)
+- **Long-lived stdio bridge** — `server/cli-bridge.mjs` keeps one persistent child process per CLI (`claude`, `codex`, `opencode`, `gemini`) with `shell:false`, stdio pipes, newline-delimited JSON framing, request ids, `AbortController` timeouts, tool approval decisions, crash detection, malformed-line recovery, and clean shutdown.
+- **Protocol adapters** — `server/cli-adapter.mjs` builds safe argv (no shell) and normalizes output. Claude uses its verified `--print --input-format=stream-json --output-format=stream-json --verbose` mode. Codex (`exec --json`) and OpenCode (`run --format json`) are verified against `--help` and documented as per-prompt because no verified stdio server mode is wired; Gemini (`-p`) is marked **unverified** because its binary was unavailable during development. `agy` and `dsh` are intentionally not wrapped.
+- **App wiring** — `web/cli-bridge.js` is loaded by `web/index.html` and cached by `web/sw.js`. `web/terminal.js` forwards native `cli-line` / `cli-exit` events. `MainActivity.NativeBridge` exposes `linuxDiscoverCli`, `linuxConfirmAndStartCli`, `linuxSendCliLine`, and `linuxStopCli`, delegating to the new `CliBridge.java`, which runs the bridge inside the Ubuntu/PRoot runtime.
+- **First-use approval** — a native Android `AlertDialog` shows the CLI binary path and version before a persistent process starts. Mutating tool calls also require approval.
+- **Safe fallback** — when the bridge is unavailable or unsupported for a CLI, `web/providers.js` falls back to the existing argv harness path (shell-free since v1.5.1).
+- **Tests** — fake CLI scripts speaking the line-delimited protocol cover round-trip streaming, tool approval/denial, malformed lines, timeout, crash/respawn, secret-env stripping, and clean shutdown. Static wiring tests cover adapters, HTML/SW, Android methods and fallback.
+- **Not verified**: real Claude/Codex/OpenCode/Gemini CLIs and the Android PRoot `CliBridge.java` runtime have not been executed on hardware/CI; only fake-CLI unit tests, static wiring checks, and the Java compile run.
 
 ### Agent-driven browser control (v1.5.2)
 - **Wired browser agent** — `web/browser-agent.js` is loaded by the app shell and cached by the service worker. `MainActivity.NativeBridge.browserAgentCommand` delegates to `BrowserController`, which creates an isolated in-app `WebView` using the Activity context.
@@ -83,6 +92,7 @@ node tests/terminal-server.test.mjs   # starts a real backend on a private port
 node --test tests/native-bundle.test.mjs  # checks the bundled PRoot/Ubuntu assets
 node --test tests/security-exec.test.mjs  # checks safe argv execution and injection rejection
 node --test tests/browser-agent.test.mjs  # browser agent unit tests + static wiring checks
+node --test tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs  # fake CLI bridge + adapters/wiring
 cd web-src && pnpm build              # rebuilds CodeMirror + xterm bundles
 ```
 

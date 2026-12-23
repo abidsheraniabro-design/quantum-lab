@@ -1,10 +1,10 @@
 {
   "name": "quantum-lab",
-  "version": "1.5.2",
+  "version": "1.5.3",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/core.test.mjs && node tests/terminal-server.test.mjs && node --test tests/native-bundle.test.mjs tests/settings.test.mjs tests/security-exec.test.mjs tests/browser-agent.test.mjs",
+    "test": "node tests/core.test.mjs && node tests/terminal-server.test.mjs && node --test tests/native-bundle.test.mjs tests/settings.test.mjs tests/security-exec.test.mjs tests/browser-agent.test.mjs tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs",
     "terminal": "node server/terminal-server.mjs"
   }
 }

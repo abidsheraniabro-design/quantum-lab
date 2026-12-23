@@ -711,16 +711,57 @@
     return err;
   }
 
+  /* ---------------- CLI bridge + safe harness fallback ---------------- */
+
+  function buildCliBridgePrompt(messages, system = '') {
+    const lines = [];
+    if (system) lines.push(`System instructions:\n${system}`);
+    for (const m of (messages || [])) {
+      lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`);
+    }
+    return lines.join('\n\n');
+  }
+
+  async function runHarnessWithFallback({ providerId, model, messages, system = '', onDelta = null, signal = null }) {
+    const bridge = window.PDLCliBridge;
+    const canUseBridge = !!bridge && typeof bridge.sendPrompt === 'function' &&
+      (typeof bridge.canUse === 'function' ? bridge.canUse(providerId) : bridge.isAvailable?.());
+    if (canUseBridge) {
+      let emitted = false;
+      try {
+        return await bridge.sendPrompt({
+          cliId: providerId,
+          prompt: buildCliBridgePrompt(messages, system),
+          model: model || '',
+          signal,
+          timeoutMs: 180000,
+          onDelta: (delta, meta) => {
+            if (!delta) return;
+            emitted = true;
+            if (onDelta) onDelta(delta, meta || {});
+          }
+        });
+      } catch (err) {
+        if (err?.name === 'AbortError') throw err;
+        if (err?.code === 'CONFIRMATION_CANCELLED' || /confirmation cancelled/i.test(String(err?.message || ''))) throw err;
+        if (emitted) throw err;
+        // Bridge unavailable or unsupported for this CLI: fall back to the
+        // safe argv-based harness path below (shell-free since v1.5.1).
+      }
+    }
+    if (!window.QLHarnesses?.runPrompt) {
+      throw new Error(`${providerId} requires the Android APK Ubuntu environment.`);
+    }
+    return window.QLHarnesses.runPrompt({ providerId, model: model || 'default', messages, system, onDelta, signal });
+  }
+
   /* ---------------- non-streaming ---------------- */
 
   async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25 }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
-      if (!window.QLHarnesses?.runPrompt) {
-        throw new Error(`${state.name} requires the Android APK Ubuntu environment.`);
-      }
-      const res = await window.QLHarnesses.runPrompt({
+      const res = await runHarnessWithFallback({
         providerId,
         model: model || state.customModel || state.models[0]?.id,
         messages,
@@ -823,10 +864,7 @@
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
-      if (!window.QLHarnesses?.runPrompt) {
-        throw new Error(`${state.name} requires the Android APK Ubuntu environment.`);
-      }
-      const res = await window.QLHarnesses.runPrompt({
+      const res = await runHarnessWithFallback({
         providerId,
         model: model || state.customModel || state.models[0]?.id,
         messages,

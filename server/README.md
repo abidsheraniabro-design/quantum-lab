@@ -130,3 +130,55 @@ node tests/terminal-server.test.mjs
 The test boots the server on a random port, checks `/health`, authentication,
 streaming, `git`, `npm`, `python3`, allowlist rejection, shell-operator
 rejection, workspace-escape rejection, `cd` persistence and cancellation.
+
+
+## Persistent CLI bridge
+
+`server/cli-bridge.mjs` is a dependency-free long-lived process manager used
+by the CLI harness providers. It spawns one persistent child per CLI id
+(`claude-cli`, `codex-cli`, `opencode-cli`, `gemini-cli`) with `shell:false`
+and newline-delimited JSON over stdio. `server/cli-adapter.mjs` is the pure
+protocol/argv adapter used by the bridge (it never spawns processes).
+
+### Framing schema
+
+```jsonc
+// parent -> child
+{ "type": "prompt", "id": "req_123", "prompt": "...", "model": "", "cwd": "" }
+{ "type": "tool.decision", "id": "req_123", "callId": "call_1", "approved": true }
+{ "type": "cancel", "id": "req_123" }
+{ "type": "shutdown" }
+
+// child -> parent (and normalized Claude stream-json)
+{ "id": "req_123", "event": "message.delta", "delta": "Hello", "reasoning": false }
+{ "id": "req_123", "event": "tool.call", "callId": "call_1", "tool": "write_file", "args": {}, "requiresApproval": true }
+{ "id": "req_123", "event": "tool.result", "callId": "call_1", "ok": true, "output": "..." }
+{ "id": "req_123", "event": "done", "text": "Hello", "usage": {} }
+{ "id": "req_123", "event": "error", "message": "...", "code": "..." }
+```
+
+Claude stream-json user messages use Claude's native shape
+`{ "type": "user", "session_id": "<req-id>", "message": { "role": "user", "content": "..." } }`;
+`normalizeCliLine` maps Claude `stream_event`/`assistant`/`result` lines into the
+schema above. A malformed JSON line emits `MALFORMED_LINE` to the active request
+without killing the process. Timeouts use `AbortController` semantics and reject
+with `AbortError` / `TIMEOUT`; unexpected exits reject active requests with
+`PROCESS_CRASH` and clean up the session.
+
+### Adapter verification status
+
+| CLI | Invocation | Status |
+| --- | --- | --- |
+| Claude | `claude --print --input-format=stream-json --output-format=stream-json --verbose` | Verified against CLI `--help` (Claude Code 2.1.329); persistent runtime unverified |
+| Codex | `codex exec --json [-m model] -` | Verified against CLI `--help` (codex-cli 0.170.0); per-prompt only (experimental app-server not wired) |
+| OpenCode | `opencode run --format json [-m model] <prompt>` | Verified against CLI `--help` (opencode 2.5.1); per-prompt only (server/ACP not wired) |
+| Gemini | `gemini [-m model] -p <prompt>` | **Unverified** (binary not installed in dev environment) |
+
+`agy` and `dsh` are not wrapped. The Android app runs `CliBridge.java` inside
+the bundled Ubuntu/PRoot rootfs and asks for first-use approval with a native
+dialog showing the binary path and version. Real CLIs and device runtime are
+documented as unverified; tests use fake node CLI scripts.
+
+```bash
+node --test tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs
+```

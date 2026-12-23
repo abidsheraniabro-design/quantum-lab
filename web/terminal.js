@@ -1029,6 +1029,10 @@
       prompt();
       return;
     }
+    if (event === 'cli-line' || event === 'cli-exit') {
+      window.dispatchEvent(new CustomEvent('ql:cli-event', { detail: { event, payload } }));
+      return;
+    }
     if (event === 'cmd-chunk') {
       const pending = n.pendingCommands.get(payload.id);
       if (pending && typeof pending.onChunk === 'function') {
