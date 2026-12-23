@@ -182,3 +182,92 @@ documented as unverified; tests use fake node CLI scripts.
 ```bash
 node --test tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs
 ```
+
+## OpenAI-compatible proxy (`server/proxy.mjs`)
+
+`server/proxy.mjs` is a dependency-free HTTP proxy that exposes an
+OpenAI-compatible `POST /v1/chat/completions` endpoint. It forwards requests to
+an upstream OpenAI-compatible server (`baseUrl`) and returns a minimal canned
+OpenAI completion (or SSE stream) when no upstream is configured or reachable.
+
+### Start
+
+```bash
+PROXY_TOKEN="$(openssl rand -hex 32)" node server/proxy.mjs
+```
+
+Or via npm: `PROXY_TOKEN="$(openssl rand -hex 32)" npm run proxy`.
+
+It listens on `http://127.0.0.1:8787` by default and forwards to
+`http://127.0.0.1:8080/v1`. Set `PROXY_BASE_URL` to point at the real upstream
+(for example `http://127.0.0.1:11434/v1`).
+
+### Configuration
+
+| Variable | Default | Meaning |
+| --- | --- | --- |
+| `PROXY_TOKEN` | **required** | Shared secret; clients send `Authorization: Bearer <token>` |
+| `PROXY_PORT` | `8787` | Listen port |
+| `PROXY_BASE_URL` | `http://127.0.0.1:8080/v1` | Upstream OpenAI-compatible base URL |
+
+### Loopback only
+
+The server binds to `127.0.0.1` only — never `0.0.0.0`. `createProxyServer(options)`
+ignores any non-loopback host and forces `127.0.0.1`, and `listen()` without a
+host also defaults to `127.0.0.1`. To reach it from another device, put a TLS
+reverse proxy (Caddy, Nginx, …) in front of it; never expose the proxy port
+directly.
+
+### Authentication
+
+Every request requires the token. Send it as `Authorization: Bearer <token>`
+(`x-api-key` is also accepted). Missing or wrong tokens get `401 Unauthorized`.
+Comparison uses `crypto.timingSafeEqual` (`tokenMatches`) so it does not leak
+timing information. Generate tokens with `generateToken()` (32 random bytes as
+hex) or `openssl rand -hex 32`.
+
+### Rate limit
+
+Each token is limited to **30 requests per 60 seconds** (fixed window).
+Requests over the limit get `429 Too Many Requests` with a `Retry-After` header.
+The limiter is exposed for tests as `createRateLimiter()` and
+`checkRateLimit(token)`; `createProxyServer({ maxRequests, windowMs })`
+overrides the defaults.
+
+### Endpoint
+
+```
+POST /v1/chat/completions
+Authorization: Bearer <token>
+Content-Type: application/json
+
+{ "model": "gpt-4o", "messages": [{ "role": "user", "content": "hello" }], "stream": false }
+```
+
+Returns OpenAI chat-completion JSON, or `text/event-stream` chunks ending in
+`data: [DONE]` when `"stream": true`. `GET /health` returns `{ "status": "ok" }`
+(authenticated). Unmatched routes return `404`.
+
+### Programmatic use
+
+```js
+import { createProxyServer, generateToken, tokenMatches, checkRateLimit } from './server/proxy.mjs';
+
+const token = generateToken();
+const proxy = createProxyServer({ port: 0, token, baseUrl: 'http://127.0.0.1:11434/v1' });
+// proxy.host === '127.0.0.1'; proxy.address() after 'listening' reports 127.0.0.1
+```
+
+Options: `port` (listen immediately when it is a number), `token`, `baseUrl`
+(`null` = always return the canned response), `maxRequests` (default 30),
+`windowMs` (default 60000).
+
+### Tests
+
+```bash
+node tests/proxy.test.mjs
+```
+
+Covers loopback-only binding, authentication (`401`), canned OpenAI JSON and
+SSE streaming, upstream relay, per-token rate limiting (`429`) and timing-safe
+token comparison.
