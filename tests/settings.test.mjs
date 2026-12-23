@@ -128,7 +128,7 @@ test('updates notify old installed versions', () => {
   assert.match(app, /notifyAppUpdate/);
   assert.match(app, /serviceWorker\.register\('\.\/sw\.js'\)\.then\(watchServiceWorker\)/);
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.5\.6/);
+  assert.match(sw, /ql-shell-v1\.5\.6-r2/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   assert.match(activity, /public boolean notifyAppUpdate\(/);
   assert.match(activity, /NotificationChannel/);
@@ -136,7 +136,7 @@ test('updates notify old installed versions', () => {
 
 test('service worker and version stay in sync', () => {
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.5\.6/);
+  assert.match(sw, /ql-shell-v1\.5\.6-r2/);
   assert.match(sw, /\.\/settings\.js/);
 
   const pkg = JSON.parse(text('package.json'));

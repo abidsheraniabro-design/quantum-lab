@@ -116,7 +116,7 @@ test('version strings are 1.5.6', () => {
   includes(text('android/app/build.gradle'), "versionName '1.5.6'");
   includes(text('web/app.js'), "const APP_VERSION = '1.5.6'");
   includes(text('web/settings.js'), "const APP_VERSION = '1.5.6'");
-  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.5.6'");
+  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.5.6-r2'");
   includes(text('web/index.html'), 'v1.5.6');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
 });
