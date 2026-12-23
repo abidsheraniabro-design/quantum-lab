@@ -188,7 +188,7 @@ public final class CliBridge {
     /** Writes one line-delimited JSON frame to the persistent child. */
     public boolean sendCliLine(String cliId, String reqId, String line) {
         if (cliId == null || line == null) return false;
-        if (line.includes("\0")) return false;
+        if (line.indexOf('\0') >= 0) return false;
         if (line.getBytes(StandardCharsets.UTF_8).length > MAX_LINE_BYTES) return false;
         Session session = sessions.get(cliId);
         if (session == null || !session.isAlive()) return false;
