@@ -50,8 +50,15 @@ All provider interactions are mocked — no API keys, no network calls, and no r
 - Provider payloads/parsing: Gemini + OpenAI-compatible non-streaming and streaming tool calls, tool-result message preservation, and screenshot image embedding.
 - `web/agents.js` `runTurn()` tool loop still parses and proposes `file:path` fenced blocks.
 
+## v1.5.6 mobile shell layout coverage (`tests/mobile-optimization.test.mjs`)
+
+- Static assertions guard the pinned shell: fixed `100dvh` `html`/`body`/`.app`, non-shrinking topbar/tabbar, `main` as the only scroll container, in-flow chat composer dock, stable terminal toolbar/chip heights, and no `body.is-chat-mode .tabbar { display: none }`.
+- Static assertions cover `visualViewport` keyboard inset wiring (`--keyboard-inset`, tabbar lift, main padding) and chat anchoring (`anchorViewport()`, pinned-bottom tracking).
+- Headless Chromium manual check (not part of `npm test`): portrait 390×844 and landscape 844×390 across Home/Projects/AI/Tools/Terminal/Profile, AI Chat ↔ Agent team switches, terminal scrolling, and simulated keyboard inset showed stable topbar/tabbar coordinates with only `main` (and the AI thread) scrolling.
+
 ## Not covered by CI
 
+- Real Android device keyboard/IME behavior: `adjustResize` vs overlay, `visualViewport` event timing/animation, and third-party keyboards for the pinned shell. Headless Chromium cannot reproduce a real Android IME.
 - Real Android device runtime: native `AlertDialog` approvals, `BrowserController` WebView `loadUrl`, live screenshots, and Stop clearing the WebView.
 - Live provider/model tool-calling behavior (Gemini, OpenAI-compatible endpoints, Ollama best-effort).
 - Real on-device APK installation and phone testing of v1.5.6. CI compiles Java and runs mocked JS/static tests only.

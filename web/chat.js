@@ -24,7 +24,8 @@
     sessions: [],
     activeId: null,
     prefs: { useContext: true, plan: false, reasoning: 'auto', auto: true },
-    renderTimer: null
+    renderTimer: null,
+    chatPinnedBottom: true
   };
 
   /* ---------------- persistence ---------------- */
@@ -353,7 +354,10 @@
       : assistantMessageHtml(message, index === lastAssistantIndex)
     ).join('');
 
-    if (scroll && (nearBottom || runtime.busy)) scroll.scrollTop = scroll.scrollHeight;
+    if (scroll && (nearBottom || runtime.busy)) {
+      scroll.scrollTop = scroll.scrollHeight;
+      runtime.chatPinnedBottom = true;
+    }
   }
 
   function userMessageHtml(message) {
@@ -504,11 +508,22 @@
     const scroll = $('#aiChatScroll');
     if (scroll) {
       const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140;
-      if (nearBottom) scroll.scrollTop = scroll.scrollHeight;
+      if (nearBottom) {
+        scroll.scrollTop = scroll.scrollHeight;
+        runtime.chatPinnedBottom = true;
+      }
     }
   }
 
   function scrollToBottom() {
+    const scroll = $('#aiChatScroll');
+    if (!scroll) return;
+    scroll.scrollTop = scroll.scrollHeight;
+    runtime.chatPinnedBottom = true;
+  }
+
+  function anchorViewport() {
+    if (!isChatPaneVisible() || !runtime.chatPinnedBottom) return;
     const scroll = $('#aiChatScroll');
     if (scroll) scroll.scrollTop = scroll.scrollHeight;
   }
@@ -1444,6 +1459,11 @@
       tab.addEventListener('click', () => showTab(tab.dataset.aiTab));
     });
 
+    $('#aiChatScroll')?.addEventListener('scroll', (event) => {
+      const scroll = event.currentTarget;
+      runtime.chatPinnedBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
+    }, { passive: true });
+
     window.addEventListener('pdl:refresh-ai', () => {
       if (runtime.mounted) render();
     });
@@ -1485,6 +1505,7 @@
     openDrawer,
     closeDrawer,
     syncChatModeClass,
+    anchorViewport,
     newChat: () => newSession(),
     setProject,
     send,

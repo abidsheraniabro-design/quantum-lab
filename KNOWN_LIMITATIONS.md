@@ -1,5 +1,10 @@
 # Known limitations
 
+## v1.5.6 mobile shell layout
+
+- The pinned shell and keyboard inset handling are covered by static assertions and headless Chromium geometry checks only. Real Android WebView IME behavior (`adjustResize` vs overlay, keyboard animation, `visualViewport` timing, third-party keyboards) has not been verified on a physical device.
+- Landscape AI chat has a very short scrolling thread because the top controls, composer, header, and tab bar consume most of the viewport height; this is functional but not tuned separately.
+
 ## v1.5.6 browser tool calling
 
 - Only the browser tools are exposed to models: `navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`. MCP, shell/file tools, Teams memory, voice, on-device models, plugin SDK, remote execution, and CLI bridge tool-calling changes are not part of this release.

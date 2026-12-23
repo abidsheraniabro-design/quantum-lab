@@ -55,3 +55,32 @@
 ## Naming follow-up
 - Replaced user-facing `Pocket Dev Lab` / `PocketDevLab` naming with `Quantum Lab` / `QuantumLab` across build/release asset names (`quantum-lab-release.apk`, `quantum-lab-debug.apk`, CI artifact `quantum-lab-<run>`), Gradle root project name, WebView user-agent tag, updater defaults, marketplace author, README link, and release notes.
 - Internal Android application ID and Java package name (`com.pocketdevlab.app` / `com.pocketdevlab.*`) were intentionally kept unchanged to preserve in-place updates and signing compatibility.
+
+
+## Mobile shell layout fix (follow-up)
+
+### Scope
+- Pin top header and bottom navigation/toolbar to the viewport; only the middle content scrolls; stabilize tab switches and keyboard anchoring.
+
+### Changed files (key locations)
+- `web/styles.css`
+  - Root `html, body` fixed `100dvh` + `overflow: hidden`; `body` flex column; `.app` fixed-height flex column with `overflow: hidden`; `.topbar` sticky, `flex-shrink: 0`, `z-index: 35`.
+  - `main` `flex: 1 1 auto; min-height: 0; overflow-y: auto; -webkit-overflow-scrolling: touch`; `.view.is-active` block/flex-none; `#view-ai.is-active` flex column; `.ai-pane-chat` flex column with internal `.ai-chat-scroll` scrolling; `#aiPaneAgents` non-flexing.
+  - `.tabbar` in normal flex flow (`position: relative; flex-shrink: 0; min-height/height: var(--tabbar-h)`) with `transform: translateY(calc(-1 * var(--keyboard-inset, 0px)))`; removed `body.is-chat-mode .tabbar { display: none }` and chat-mode shell padding/height overrides.
+  - `.ai-composer-dock` changed from `position: fixed` to in-flow flex-none; `.term-top` `min-height: 44px`; `.term-chips` `min-height: 42px`; `.term-mini` stable `min-height: 28px`; toast/Jarvis/HUD offsets include keyboard inset; `--shell-pad-x` / `--keyboard-inset` variables.
+- `web/app.js`
+  - `setView()` resets `#main` scroll instead of `window.scrollTo`.
+  - New `applyViewportInset()` / `syncViewportInset()` / `installViewportInsetSync()`: derives keyboard occlusion from `window.innerHeight` vs `visualViewport.height + offsetTop`, sets `--keyboard-inset`, toggles `body.keyboard-open`, listens to `resize`/`orientationchange`/`visualViewport` resize+scroll, and calls `window.PDLChat.anchorViewport()`.
+- `web/chat.js`
+  - Tracks `runtime.chatPinnedBottom`; added `anchorViewport()` and scroll listener; only re-anchors chat scroll to bottom when pinned; exported `anchorViewport`.
+- `tests/mobile-optimization.test.mjs`
+  - Two new tests covering pinned shell CSS/HTML/JS invariants and keyboard-inset/chat anchoring wiring.
+- Docs: `README.md`, `CHANGELOG.md`, `RELEASE_NOTES.md`, `TESTING.md`, `KNOWN_LIMITATIONS.md`, `RELEASE_REPORT.md`.
+
+### Verification
+- `for f in web/*.js; do node --check "$f"; done` — passed.
+- `npm test` — passed: 77/77 tests (including 2 new shell/keyboard tests in `tests/mobile-optimization.test.mjs`).
+- Headless Chromium (portrait 390×844, landscape 844×390): topbar/tabbar coordinates remained fixed across every tab and AI Chat ↔ Agent team switch; `main` was the only scrolling layer; AI composer stayed above tabbar; simulated `visualViewport` keyboard inset moved tabbar/composer together with no gap and preserved scrolled-up chat position.
+
+### Not verified
+- Real Android device keyboard open/close (`adjustResize`/IME animation, `visualViewport` timing, third-party IMEs). CI cannot reproduce a real Android IME; only static tests, headless Chromium geometry, and simulated insets were used.

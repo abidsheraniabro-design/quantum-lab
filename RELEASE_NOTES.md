@@ -11,7 +11,13 @@
 ### Security / Safety
 - Every model browser call uses the existing session approval, per-URL navigate approval, and dangerous-scheme blocks before the driver/WebView loads a URL. Denied approval is returned to the model as `{ error: "denied by user" }`. Stop ends the session and clears the native WebView.
 
+### Mobile shell layout fix
+- Pinned top header and bottom tab bar in a fixed `100dvh` flex shell with `main#main` as the only scroll container; `setView()` resets main scroll. Removed the AI-chat shell overrides that hid the tab bar and changed padding/height; AI Chat ↔ Team Chat ↔ Terminal switches keep the bottom bar mounted with stable terminal toolbar/chip heights and an in-flow chat composer dock.
+- Added `visualViewport`-driven `--keyboard-inset` handling in `web/app.js` and pinned-chat anchoring in `web/chat.js` so the bottom bar stays above the keyboard without resizing the outer shell or double-jumping.
+- Added static shell/keyboard assertions in `tests/mobile-optimization.test.mjs`; headless Chromium confirmed stable top/bottom coordinates across portrait (390×844) and landscape (844×390) tab switches and chat-only scrolling.
+
 ### Not verified
+- Real Android device keyboard open/close behavior (`adjustResize`/IME animation, `visualViewport` timing) is not testable in CI and has not been phone-tested; headless Chromium only verifies geometry and simulated insets.
 - Real Android device end-to-end LLM browser turns (native AlertDialogs, WebView loadUrl, Stop clear, live screenshot image round-trip) and live provider tool-calling behavior (including Ollama best-effort) remain unverified. CI runs mocked JS/static tests and Android Java compilation only.
 
 ### Fixed

@@ -12,7 +12,14 @@
 - Renamed user-facing build/release naming from Pocket Dev Lab / PocketDevLab to Quantum Lab: `quantum-lab-release.apk`, `quantum-lab-debug.apk`, CI artifact `quantum-lab-<run>`, Android project name `QuantumLab`, shell user-agent tag `QuantumLab/1.0.0`, marketplace author, docs links, release notes, and updater defaults. Kept the Android application ID / Java package `com.pocketdevlab.app` unchanged so existing installs can update in place with the same signing key.
 - Added implementation/security/testing/release documentation: `TESTING.md`, `SECURITY.md`, `KNOWN_LIMITATIONS.md`, `RELEASE_REPORT.md`, plus README v1.5.6 section and Not verified notes.
 
+### Fixed
+- Mobile shell layout: pinned top bar and bottom tab bar with only `main#main` scrolling (`web/styles.css`: `html`/`body`/`.app` fixed `100dvh` flex column, `main` `flex:1; min-height:0; overflow-y:auto`; `web/app.js` `setView()` resets `main` scroll). Removed `body.is-chat-mode` shell overrides that hid the tab bar and changed padding/height; tab switching only toggles `#aiPaneChat`/`#aiPaneAgents`.
+- Stabilized AI chat and bottom controls: `.ai-composer-dock` is in-flow rather than fixed, `.ai-chat-scroll` is the chat scroll region, and `.term-top` / `.term-chips` have stable `min-height` so Terminal and Team Chat toolbars no longer shift.
+- Added `visualViewport`/`--keyboard-inset` handling in `web/app.js` and `anchorViewport()` in `web/chat.js` so the tab bar stays above the keyboard without resizing the shell or double-jumping, and a pinned chat stays anchored only when the user is at the bottom.
+- Added shell-pinning/keyboard assertions to `tests/mobile-optimization.test.mjs`; verified headless Chromium portrait and landscape tab-switch coordinates and main-only scrolling.
+
 ### Not verified
+- Real Android device IME/keyboard behavior (`adjustResize` vs overlay, `visualViewport` timing/animation, third-party keyboards) for the pinned shell has not been phone-tested; headless Chromium only verifies layout geometry and simulated viewport insets.
 - Real-device LLM-driven browser control (native approval dialogs, WebView loadUrl, Stop clearing the real WebView, live screenshot round-trips to providers) and live Ollama tool calling have not been exercised on a phone or real model endpoint. CI compiles Java and runs mocked JS/static tests only.
 
 ### Fixed
