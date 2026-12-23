@@ -172,3 +172,52 @@ test('CliBridge starts MobileOptimizationService with long-lived session and sto
   const readBody = bridge.slice(bridge.indexOf('private void readLoop('), bridge.indexOf('private void drainErr('));
   assert.ok(readBody.indexOf('sessions.remove(session.cliId)') > -1 && readBody.indexOf('refreshMobileOptimization()') > readBody.indexOf('sessions.remove(session.cliId)'), 'exited child clears wake service when last session exits');
 });
+
+test('shell pins topbar and tabbar with only main scrolling', () => {
+  const css = text('web/styles.css');
+  const html = text('web/index.html');
+  const app = text('web/app.js');
+
+  assert.match(css, /html,\s*body\s*\{[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden;/s, 'root html/body must be viewport height and non-scrolling');
+  assert.match(css, /body\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden;/s, 'body must be a non-scrolling flex column');
+  assert.match(css, /\.app\s*\{[^}]*display:\s*flex;[^}]*flex-direction:\s*column;[^}]*height:\s*100dvh;[^}]*overflow:\s*hidden;/s, '.app must be a fixed-height flex shell');
+  assert.match(css, /\.topbar\s*\{[^}]*position:\s*sticky;\s*top:\s*0;[^}]*flex-shrink:\s*0;/s, 'topbar must stay pinned and non-shrinking');
+  assert.match(css, /main\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s, 'main must be the only scroll container');
+  assert.match(css, /\.tabbar\s*\{[^}]*position:\s*relative;[^}]*flex-shrink:\s*0;[^}]*min-height:\s*var\(--tabbar-h\);[^}]*height:\s*calc\(var\(--tabbar-h\)/s, 'tabbar must stay in flow with stable height');
+  assert.ok(!css.includes('body.is-chat-mode .tabbar { display: none; }'), 'AI chat must not hide/unmount the tabbar');
+  assert.ok(html.includes('<div class="app">') && html.includes('<nav class="tabbar"'), 'tabbar must remain mounted in the shell');
+  assert.ok(html.indexOf('<nav class="tabbar"') > html.indexOf('</main>'), 'tabbar must stay outside the main scroll area');
+
+  const composerBlock = css.slice(css.indexOf('.ai-composer-dock {'), css.indexOf('.ai-composer-dock .ai-composer {'));
+  assert.ok(composerBlock.includes('position: relative;'), 'chat composer dock must be in-flow, not fixed');
+  assert.ok(!/position:\s*fixed/.test(composerBlock), 'chat composer dock must not be fixed');
+  assert.match(css, /\.ai-chat-scroll\s*\{[^}]*flex:\s*1 1 auto;[^}]*min-height:\s*0;[^}]*overflow-y:\s*auto;/s, 'chat thread must be the scrolling region');
+  assert.match(css, /\.term-top\s*\{[^}]*flex:\s*none;[^}]*min-height:\s*44px;/s, 'terminal toolbar must have stable height');
+  assert.match(css, /\.term-chips\s*\{[^}]*flex:\s*none;[^}]*min-height:\s*42px;/s, 'terminal/team chips row must have stable height');
+
+  assert.ok(app.includes('const main = $(\'#main\');'), 'capture main content selector');
+  assert.ok(app.includes('main.scrollTo({ top: 0, behavior: \'smooth\' })'), 'tab changes reset main scroll, not window');
+  assert.ok(!app.includes('window.scrollTo('), 'shell must not scroll the window');
+});
+
+test('keyboard inset keeps shell fixed and anchors AI chat without double resize', () => {
+  const app = text('web/app.js');
+  const chat = text('web/chat.js');
+  const css = text('web/styles.css');
+
+  includes(app, 'const occlusion = window.innerHeight - (vv.height + (vv.offsetTop || 0));');
+  includes(app, "document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`);");
+  includes(app, "document.body.classList.toggle('keyboard-open', inset > 0);");
+  includes(app, 'window.PDLChat?.anchorViewport?.();');
+  includes(app, 'window.visualViewport.addEventListener(\'resize\', syncViewportInset');
+  includes(app, 'installViewportInsetSync();');
+
+  includes(chat, 'function anchorViewport()');
+  includes(chat, 'if (!isChatPaneVisible() || !runtime.chatPinnedBottom) return;');
+  includes(chat, 'runtime.chatPinnedBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;');
+  includes(chat, 'anchorViewport,');
+
+  assert.match(css, /--keyboard-inset:\s*0px;/, 'keyboard inset variable must default to zero');
+  assert.match(css, /\.tabbar\s*\{[^}]*transform:\s*translateY\(calc\(-1 \* var\(--keyboard-inset, 0px\)\)\);/s, 'tabbar must lift above the keyboard via transform');
+  assert.match(css, /main\s*\{[^}]*padding:\s*4px var\(--shell-pad-x\) var\(--keyboard-inset, 0px\);/s, 'main padding must reserve keyboard space without resizing shell');
+});

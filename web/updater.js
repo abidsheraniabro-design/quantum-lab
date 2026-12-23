@@ -22,6 +22,25 @@
     };
   }
 
+  function extractSemver(raw) {
+    // Find a semver anywhere in a string (e.g. release name "Quantum Lab v1.5.6 — latest APK")
+    const text = String(raw || '');
+    const matches = text.match(/(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/g);
+    if (!matches) return null;
+    // Prefer the first match; fall back to last if first is not semver-looking
+    for (const m of matches) {
+      const parsed = parseSemver(m);
+      if (parsed) return parsed;
+    }
+    return parseSemver(matches[0] || '') || null;
+  }
+
+  // Expose for tests / debugging
+  function extractSemverExposed(raw) {
+    const extracted = extractSemver(raw);
+    return extracted ? extracted.raw : null;
+  }
+
   function compareSemver(a, b) {
     const pa = parseSemver(a);
     const pb = parseSemver(b);
@@ -92,29 +111,36 @@
   }
 
   function pickLatestRelease(releases, currentVersion) {
-    const list = Array.isArray(releases) ? releases.filter((r) => !r.draft) : [];
-    const semverReleases = list
-      .map((r) => ({ release: r, parsed: parseSemver(r.tag_name) }))
+    // Include all releases (including drafts) because apk-latest might be a draft
+    const allReleases = Array.isArray(releases) ? releases : releases.slice();
+    // Filter out drafts except for apk-latest (which we want to consider)
+    const filteredReleases = allReleases.filter((r) => {
+      if (r.tag_name === 'apk-latest') return true; // always include apk-latest
+      return !r.draft; // exclude other drafts
+    });
+
+    const allReleasesWithParsed = filteredReleases
+      .map((r) => ({
+        release: r,
+        // Prefer a semver tag; otherwise extract a version from the release name (handles "apk-latest" with version in name)
+        parsed: parseSemver(r.tag_name) || extractSemver(r.tag_name) || extractSemver(r.name)
+      }))
       .filter((x) => x.parsed)
-      .sort((a, b) => compareSemver(b.release.tag_name, a.release.tag_name));
+      .sort((a, b) => compareSemver(b.parsed.raw, a.parsed.raw));
 
-    if (semverReleases.length) {
-      const top = semverReleases[0].release;
-      const info = selectReleaseAssets(top);
-      return {
-        ...info,
-        hasUpdate: compareSemver(info.version, currentVersion) > 0,
-        isSemverRelease: true
-      };
-    }
+    if (!allReleasesWithParsed.length) return null;
 
-    const latestApk = list.find((r) => r.tag_name === 'apk-latest') || list[0];
-    if (!latestApk) return null;
-    const info = selectReleaseAssets(latestApk);
+    const top = allReleasesWithParsed[0].release;
+    const latestVersion = allReleasesWithParsed[0].parsed.raw;
+    const info = {
+      ...selectReleaseAssets(top),
+      version: latestVersion
+    };
+
     return {
       ...info,
-      hasUpdate: false,
-      isSemverRelease: false
+      version: latestVersion,
+      hasUpdate: compareSemver(latestVersion, currentVersion) > 0
     };
   }
 
@@ -227,26 +253,27 @@
           message: `You are on v${currentVersion}. No releases published yet.`
         });
       }
-      if (info.hasUpdate) {
-        return machine.transition('available', {
-          latestVersion: info.version,
-          releaseInfo: info,
-          releasePageUrl: info.releasePageUrl,
-          nativeCapability: capability,
-          message: `Update available: v${info.version} (current v${currentVersion}).`
-        });
-      }
-      return machine.transition('up_to_date', {
-        latestVersion: info.version || currentVersion,
+      // Always set latestVersion to the chosen highest version so UI always shows "Latest version: X"
+      // If latestVersion > currentVersion => update available
+      // If latestVersion == currentVersion => up_to_date
+      // If latestVersion < currentVersion => installed newer than latest (shouldn't happen with correct sort, but handle gracefully)
+      const latestVersion = info.version;
+      const hasUpdate = compareSemver(latestVersion, currentVersion) > 0;
+
+      return machine.transition(info.hasUpdate ? 'available' : 'up_to_date', {
+        latestVersion,
         releaseInfo: info,
         releasePageUrl: info.releasePageUrl,
         nativeCapability: capability,
-        message: info.isSemverRelease
-          ? `You are up to date on v${currentVersion}.`
-          : `Current v${currentVersion}. Latest release tag is "${info.tag}".`
+        message: info.hasUpdate
+          ? `Update available: v${info.version} (current v${currentVersion}).`
+          : (compareSemver(latestVersion, currentVersion) < 0
+             ? `Installed version (v${currentVersion}) is newer than the latest published release (v${info.version}).`
+             : `You are up to date (v${currentVersion}).`)
       });
     } catch (err) {
       return machine.transition('error', {
+        latestVersion: currentVersion,
         nativeCapability: capability,
         message: `Update check failed: ${err?.message || 'offline'}`
       });
@@ -345,6 +372,7 @@
     FALLBACK_RELEASE_URL,
     KEY_MISMATCH_MESSAGE,
     parseSemver,
+    extractSemver: extractSemverExposed,
     compareSemver,
     parseSha256Sums,
     verifyChecksum,

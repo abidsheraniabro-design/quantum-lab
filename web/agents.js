@@ -52,6 +52,7 @@
 
   const CHAT_PREFIX = 'pdl.chat.v1.';
   const TASK_PREFIX = 'pdl.tasks.v1.';
+  const MAX_TOOL_ROUNDS = 6;
 
   const runtime = {
     busy: false,
@@ -271,8 +272,15 @@
             .join('\n\n');
 
           const skillsExtra = getSkillsPromptForAgent(agentId);
+          const browserTools = (window.PDLBrowserAgent && typeof window.PDLBrowserAgent.toolDefinitions === 'function')
+            ? window.PDLBrowserAgent.toolDefinitions()
+            : [];
+          const toolNote = browserTools.length
+            ? `Browser tools available: ${browserTools.map((tool) => tool.name).join(', ')}. Use them only when the task needs web inspection or interaction. Starting a session and every navigation require user approval, and every result is returned in a tool message. Never claim a browser action succeeded unless the tool result shows it.`
+            : '';
           const system = [
             agent.systemPrompt,
+            toolNote,
             skillsExtra,
             'Shared Project Context:\n' + projectCtx,
             extraContext ? 'Additional Context:\n' + extraContext : ''
@@ -282,16 +290,75 @@
             ? `Recent shared conversation:\n${recentHistory}\n\nRespond as ${agent.name}. Coordinate with the other agents and build directly on their work.`
             : `Autonomous verification pass #${round + 1}. Review the latest code & conversation:\n${recentHistory}\n\nConfirm if everything is complete or fix any remaining issue.`;
 
-          const reply = await window.PDLProviders.complete({
-            providerId: target.providerId,
-            model: target.model,
-            system,
-            messages: [{ role: 'user', content: roundPrompt }],
-            maxTokens: 2800,
-            temperature: agentId === 'debugger' || agentId === 'tester' ? 0.15 : 0.3
-          });
+          const messages = [{ role: 'user', content: roundPrompt }];
+          const collectedText = [];
+          const toolEvents = [];
+          let lastReply = null;
 
-          const proposals = parseFileProposals(reply.text);
+          for (let step = 0; step < MAX_TOOL_ROUNDS; step += 1) {
+            const reply = await window.PDLProviders.complete({
+              providerId: target.providerId,
+              model: target.model,
+              system,
+              messages,
+              tools: browserTools,
+              maxTokens: 2800,
+              temperature: agentId === 'debugger' || agentId === 'tester' ? 0.15 : 0.3
+            });
+            lastReply = reply;
+            if (reply?.text) collectedText.push(reply.text);
+            const calls = Array.isArray(reply?.toolCalls) ? reply.toolCalls : [];
+            if (!calls.length) break;
+
+            messages.push({ role: 'assistant', content: reply.text || '', toolCalls: calls });
+            for (const tc of calls) {
+              let result;
+              if (!window.PDLBrowserAgent || typeof window.PDLBrowserAgent.executeTool !== 'function') {
+                result = { ok: false, error: 'Browser tools are unavailable' };
+              } else {
+                try {
+                  result = await window.PDLBrowserAgent.executeTool(tc.name, tc.args, {
+                    providerId: target.providerId,
+                    agentName: agent.name
+                  });
+                } catch (err) {
+                  result = { ok: false, error: err?.message || String(err) };
+                }
+              }
+              const denied = result && result.error === 'denied by user';
+              const status = denied ? 'denied' : (result && result.ok === false ? 'error' : 'done');
+              const summary = result && result.type === 'image'
+                ? `image ${result.mimeType || ''}`
+                : result && result.imageUnavailable
+                  ? (result.text || 'Image unavailable')
+                  : result && result.error
+                    ? result.error
+                    : result && typeof result.text === 'string'
+                      ? result.text.slice(0, 160)
+                      : result && result.url
+                        ? result.url
+                        : '';
+              toolEvents.push({
+                id: tc.id,
+                name: tc.name,
+                args: tc.args,
+                status,
+                approval: denied ? 'denied' : (status === 'error' && /blocked/i.test(String(result?.error || '')) ? 'blocked' : 'approved'),
+                error: result?.error || '',
+                resultSummary: String(summary || '').slice(0, 240)
+              });
+              messages.push({
+                role: 'tool',
+                toolCallId: tc.id,
+                name: tc.name,
+                result
+              });
+            }
+            if (step === MAX_TOOL_ROUNDS - 1) break;
+          }
+
+          const finalText = collectedText.filter(Boolean).join('\n\n');
+          const proposals = parseFileProposals(finalText);
 
           // In autonomous mode with autoApply enabled, apply file edits directly
           if (mode === 'autonomous' && runtime.autoApply && proposals.length) {
@@ -309,10 +376,11 @@
             role: 'agent',
             agentId,
             author: agent.name,
-            provider: reply.providerId,
-            model: reply.model,
-            text: reply.text,
+            provider: lastReply?.providerId || target.providerId,
+            model: lastReply?.model || target.model,
+            text: finalText,
             proposals,
+            toolEvents,
             at: Date.now()
           });
           saveThread(projectId, updated);

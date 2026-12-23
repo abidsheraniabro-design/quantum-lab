@@ -125,7 +125,13 @@
     state.view = name;
     $$('.view').forEach((view) => view.classList.toggle('is-active', view.dataset.view === name));
     $$('.tab').forEach((tab) => tab.classList.toggle('is-active', tab.dataset.nav === name));
-    if (scroll) window.scrollTo({ top: 0, behavior: 'smooth' });
+    if (scroll) {
+      const main = $('#main');
+      if (main) {
+        if (typeof main.scrollTo === 'function') main.scrollTo({ top: 0, behavior: 'smooth' });
+        else main.scrollTop = 0;
+      }
+    }
     if (location.hash !== `#${name}`) {
       try { history.replaceState(null, '', `#${name}`); } catch { /* ignore */ }
     }
@@ -414,9 +420,20 @@
           </div>`;
       }).join('');
 
+      const toolsHtml = (m.toolEvents || []).map((ev) => `
+        <div class="ai-tool" data-tool-status="${esc(ev.status || 'done')}">
+          <div class="ai-tool-head">
+            <span class="ai-tool-name">${esc(ev.name || 'tool')}</span>
+            <span class="ai-tool-status">${esc(ev.error || (ev.approval ? `${ev.status || ''} · ${ev.approval}` : (ev.status || 'done')))}</span>
+          </div>
+          ${ev.resultSummary ? `<div class="ai-tool-result">${esc(String(ev.resultSummary).slice(0, 200))}</div>` : ''}
+        </div>`).join('');
+      const toolsHtmlWrapped = toolsHtml ? `<div class="ai-tools">${toolsHtml}</div>` : '';
+
       return `
         <div class="msg agent">
           <span class="msg-author">${esc(m.author)} · ${esc(m.provider || '')}/${esc(m.model || '')}</span>
+          ${toolsHtmlWrapped}
           ${cleanBody ? `<div style="white-space:pre-wrap">${cleanBody}</div>` : ''}
           ${proposalsHtml}
         </div>`;
@@ -813,6 +830,42 @@
     toast('Installed');
   });
 
+  /* ---------------- visual viewport / keyboard inset ---------------- */
+
+  let keyboardInset = 0;
+  let viewportRaf = 0;
+
+  function applyViewportInset() {
+    viewportRaf = 0;
+    const vv = window.visualViewport;
+    let inset = 0;
+    if (vv && typeof vv.height === 'number' && typeof window.innerHeight === 'number' && (!vv.scale || Math.abs(vv.scale - 1) < 0.01)) {
+      const occlusion = window.innerHeight - (vv.height + (vv.offsetTop || 0));
+      if (occlusion > 1) inset = Math.round(occlusion);
+    }
+    if (inset !== keyboardInset) {
+      keyboardInset = inset;
+      document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`);
+      document.body.classList.toggle('keyboard-open', inset > 0);
+    }
+    window.PDLChat?.anchorViewport?.();
+  }
+
+  function syncViewportInset() {
+    if (viewportRaf) return;
+    viewportRaf = requestAnimationFrame(applyViewportInset);
+  }
+
+  function installViewportInsetSync() {
+    syncViewportInset();
+    window.addEventListener('resize', syncViewportInset, { passive: true });
+    window.addEventListener('orientationchange', () => setTimeout(syncViewportInset, 220));
+    if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
+      window.visualViewport.addEventListener('resize', syncViewportInset, { passive: true });
+      window.visualViewport.addEventListener('scroll', syncViewportInset, { passive: true });
+    }
+  }
+
   function boot() {
     const settings = window.PDLVault.loadSettings();
     state.mode = settings.mode || 'all';
@@ -830,6 +883,7 @@
 
     const initial = location.hash.replace('#', '') || 'ai';
     setView(initial, { scroll: false });
+    installViewportInsetSync();
 
     fetchBuild();
     window.PDLGmail?.maybeAutoConnectOnBoot?.();
