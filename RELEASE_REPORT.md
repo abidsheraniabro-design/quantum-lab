@@ -51,3 +51,7 @@
 - Real Android device: session/navigate native AlertDialogs, WebView `loadUrl`, live page automation, screenshot round-trip, Stop clearing WebView, banner behavior.
 - Live provider tool calling: Gemini, OpenAI-compatible endpoints, vision image handling, Ollama best-effort.
 - In-place APK update and release endpoint serving v1.5.6 on a device.
+
+## Naming follow-up
+- Replaced user-facing `Pocket Dev Lab` / `PocketDevLab` naming with `Quantum Lab` / `QuantumLab` across build/release asset names (`quantum-lab-release.apk`, `quantum-lab-debug.apk`, CI artifact `quantum-lab-<run>`), Gradle root project name, WebView user-agent tag, updater defaults, marketplace author, README link, and release notes.
+- Internal Android application ID and Java package name (`com.pocketdevlab.app` / `com.pocketdevlab.*`) were intentionally kept unchanged to preserve in-place updates and signing compatibility.
