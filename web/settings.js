@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.3';
+  const APP_VERSION = '1.5.4';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -965,6 +965,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.5.4', 'NEW', 'In-app APK self-update', 'Updater state machine wired to the app shell, Settings, and native AppUpdater bridge with SHA-256 checksum + signing-certificate verification, PackageInstaller in-place install (Android 10+), FileProvider fallback (pre-Android 10), and actionable key-mismatch guidance.'],
       ['1.5.3', 'NEW', 'Persistent CLI bridge', 'Long-lived stdio CLI bridge with line-delimited JSON, Claude stream-json adapter, native first-use approval, PRoot CliBridge wiring, and safe harness fallback.'],
       ['1.5.2', 'NEW', 'Agent-driven browser control', 'Browser agent is wired into the app shell, service worker, and Android WebView bridge with native approval dialogs, blocked dangerous URL schemes, and a visible Stop banner.'],
       ['1.5.1', 'SECURITY', 'Shell injection fix in CLI harnesses', 'CLI harnesses now run via explicit argv arrays with shell:false (no shell-string interpolation of prompts or user text).'],
@@ -1005,8 +1006,14 @@
         ${kv('Runtime', native ? 'native bridge active' : 'browser')}
       `)}
       ${card('Updates', `
-        <button type="button" class="btn primary sm" data-set-action="check-updates">Check for updates</button>
-        <p class="set-hint" id="updateProbe">Reads the latest GitHub release without sending your data anywhere.</p>
+        <div class="set-actions">
+          <button type="button" class="btn primary sm" data-set-action="check-updates">Check for updates</button>
+          <button type="button" class="btn primary sm" id="updaterInstallBtn" data-set-action="updater-install" hidden>Download &amp; install</button>
+          <button type="button" class="btn ghost sm" id="updaterPermissionBtn" data-set-action="updater-permission" hidden>Allow installs</button>
+          <button type="button" class="btn ghost sm" id="updaterRestartBtn" data-set-action="updater-restart" hidden>Restart</button>
+          <button type="button" class="btn ghost sm" id="updaterReleaseBtn" data-set-action="updater-open-release" hidden>Open release page</button>
+        </div>
+        <p class="set-hint" id="updateProbe">Checks GitHub releases for a newer signed APK. In-app install verifies SHA-256 and the signing certificate before updating in place.</p>
       `)}
       ${card('System information', `
         ${kv('Architecture', navigator.userAgent.includes('arm64') || navigator.userAgent.includes('aarch64') ? 'arm64' : navigator.platform || 'web')}
@@ -1246,6 +1253,10 @@
       case 'jarvis-listen': startListening(); break;
       case 'jarvis-test': testVoice(); break;
       case 'check-updates': checkUpdates(); break;
+      case 'updater-install': window.PDLUpdater?.startInstall?.(); break;
+      case 'updater-permission': window.PDLUpdater?.openUnknownSourcesSettings?.(); break;
+      case 'updater-restart': window.PDLUpdater?.relaunchApp?.(); break;
+      case 'updater-open-release': openUrl(window.PDLUpdater?.machine?.state?.().releasePageUrl || window.PDLUpdater?.FALLBACK_RELEASE_URL || 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest'); break;
       case 'open-repo': openUrl('https://github.com/abidsheraniabro-design/quantum-lab'); break;
       case 'open-apk': openUrl('https://github.com/abidsheraniabro-design/quantum-lab/releases/download/apk-latest/pocket-dev-lab-release.apk'); break;
       case 'open-accessibility-settings': openNativeSettings('accessibility'); break;
@@ -1663,16 +1674,41 @@
     }
   }
 
+  let updaterUnsub = null;
+
+  function syncUpdaterUi(state) {
+    const probe = $('#updateProbe');
+    const s = state || window.PDLUpdater?.machine?.state?.();
+    if (!s) return;
+    const show = (id, cond) => { const node = $(id); if (node) node.hidden = !cond; };
+    show('#updaterInstallBtn', s.status === 'available');
+    show('#updaterPermissionBtn', s.status === 'needs_permission');
+    show('#updaterRestartBtn', s.status === 'installed');
+    show('#updaterReleaseBtn', ['available', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error'].includes(s.status));
+    if (probe) {
+      const percent = s.status === 'downloading' || s.status === 'verifying' || s.status === 'installing'
+        ? ` (${Math.max(0, Math.min(100, Number(s.percent) || 0))}%)`
+        : '';
+      probe.textContent = `${s.message || `Current version v${APP_VERSION}.`}${percent}`;
+    }
+  }
+
   async function checkUpdates() {
     const probe = $('#updateProbe');
     if (probe) probe.textContent = 'Checking GitHub releases…';
+    if (window.PDLUpdater?.checkForUpdates) {
+      const state = await window.PDLUpdater.checkForUpdates(APP_VERSION);
+      syncUpdaterUi(state);
+      return;
+    }
     try {
-      const res = await fetch('https://api.github.com/repos/abidsheraniabro-design/quantum-lab/releases/latest', { headers: { Accept: 'application/vnd.github+json' } });
+      const res = await fetch('https://api.github.com/repos/abidsheraniabro-design/quantum-lab/releases?per_page=10', { headers: { Accept: 'application/vnd.github+json' } });
       if (!res.ok) throw new Error(`GitHub returned ${res.status}`);
-      const data = await res.json();
-      const latest = String(data.tag_name || '').replace(/^v/, '');
-      if (probe) probe.textContent = latest && latest !== APP_VERSION
-        ? `Latest release v${latest} — you are on v${APP_VERSION}. Open the release page to update.`
+      const releases = await res.json();
+      const latest = (releases.find((r) => !r.draft && /^v\d+\.\d+\.\d+/.test(String(r.tag_name || ''))) || {}).tag_name || '';
+      const version = String(latest).replace(/^v/, '');
+      if (probe) probe.textContent = version && version !== APP_VERSION
+        ? `Latest release v${version} — you are on v${APP_VERSION}. Open the release page to update.`
         : `You are up to date on v${APP_VERSION}.`;
     } catch (err) {
       if (probe) probe.textContent = `Update check failed: ${err.message || 'offline'}`;
@@ -1973,7 +2009,10 @@
     }
 
     if (id === 'about') {
-      // update probe text is filled on demand
+      if (window.PDLUpdater?.subscribe && !updaterUnsub) {
+        updaterUnsub = window.PDLUpdater.subscribe(syncUpdaterUi);
+      }
+      syncUpdaterUi(window.PDLUpdater?.machine?.state?.());
     }
   }
 

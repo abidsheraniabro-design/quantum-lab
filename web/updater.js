@@ -1,0 +1,363 @@
+/* Quantum Lab — In-App APK Self-Update State Machine & Verifier */
+(() => {
+  'use strict';
+
+  const REPO = 'abidsheraniabro-design/quantum-lab';
+  const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
+  const FALLBACK_RELEASE_URL = `https://github.com/${REPO}/releases/tag/apk-latest`;
+  const KEY_MISMATCH_MESSAGE = 'Signing key mismatch: the downloaded APK is signed with a different certificate than the installed app. '
+    + 'Android cannot update it in place, so uninstall required because signing key differs. '
+    + 'Back up or export your data first, then uninstall Quantum Lab and install the new APK from the release page.';
+
+  function parseSemver(raw) {
+    const clean = String(raw || '').trim().replace(/^v/i, '');
+    const match = clean.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
+    if (!match) return null;
+    return {
+      raw: clean,
+      major: Number(match[1]),
+      minor: Number(match[2]),
+      patch: Number(match[3]),
+      pre: match[4] || ''
+    };
+  }
+
+  function compareSemver(a, b) {
+    const pa = parseSemver(a);
+    const pb = parseSemver(b);
+    if (!pa && !pb) return 0;
+    if (!pa) return -1;
+    if (!pb) return 1;
+    if (pa.major !== pb.major) return pa.major > pb.major ? 1 : -1;
+    if (pa.minor !== pb.minor) return pa.minor > pb.minor ? 1 : -1;
+    if (pa.patch !== pb.patch) return pa.patch > pb.patch ? 1 : -1;
+    if (!pa.pre && pb.pre) return 1;
+    if (pa.pre && !pb.pre) return -1;
+    return pa.pre.localeCompare(pb.pre);
+  }
+
+  function parseSha256Sums(text) {
+    const map = new Map();
+    for (const line of String(text || '').split(/\r?\n/)) {
+      const trimmed = line.trim();
+      if (!trimmed) continue;
+      const m = trimmed.match(/^([0-9a-fA-F]{64})\s+\*?(.+)$/);
+      if (!m) continue;
+      const hex = m[1].toLowerCase();
+      const filePath = m[2].trim();
+      const base = filePath.split('/').pop();
+      map.set(filePath, hex);
+      if (base) map.set(base, hex);
+    }
+    return map;
+  }
+
+  function verifyChecksum(expectedHex, actualHex) {
+    const exp = String(expectedHex || '').trim().toLowerCase();
+    const act = String(actualHex || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{64}$/.test(exp)) return { ok: false, reason: 'Invalid or missing expected SHA-256 checksum' };
+    if (!/^[0-9a-f]{64}$/.test(act)) return { ok: false, reason: 'Invalid actual SHA-256 checksum' };
+    if (exp !== act) return { ok: false, reason: 'SHA-256 checksum mismatch' };
+    return { ok: true, reason: '' };
+  }
+
+  function verifySigningCerts(installedCerts, downloadedCerts) {
+    const inst = Array.isArray(installedCerts) ? installedCerts.map((c) => String(c || '').toLowerCase()).filter(Boolean) : [];
+    const dl = Array.isArray(downloadedCerts) ? downloadedCerts.map((c) => String(c || '').toLowerCase()).filter(Boolean) : [];
+    if (!inst.length || !dl.length) {
+      return { ok: false, reason: 'Missing APK signing certificate digest. Uninstall required because signing key could not be verified; install manually from the release page.' };
+    }
+    const matched = inst.some((c) => dl.includes(c));
+    if (!matched) {
+      return { ok: false, reason: KEY_MISMATCH_MESSAGE };
+    }
+    return { ok: true, reason: '' };
+  }
+
+  function selectReleaseAssets(releaseJson) {
+    const assets = Array.isArray(releaseJson?.assets) ? releaseJson.assets : [];
+    const apk = assets.find((a) => /release\.apk$/i.test(a.name))
+      || assets.find((a) => /\.apk$/i.test(a.name))
+      || null;
+    const sums = assets.find((a) => /^SHA256SUMS(\.txt)?$/i.test(a.name)) || null;
+    return {
+      tag: String(releaseJson?.tag_name || ''),
+      version: parseSemver(releaseJson?.tag_name)?.raw || String(releaseJson?.tag_name || '').replace(/^v/i, ''),
+      releasePageUrl: String(releaseJson?.html_url || FALLBACK_RELEASE_URL),
+      apkName: apk?.name || 'pocket-dev-lab-release.apk',
+      apkUrl: apk?.browser_download_url || '',
+      apkSize: Number(apk?.size || 0),
+      sha256SumsUrl: sums?.browser_download_url || ''
+    };
+  }
+
+  function pickLatestRelease(releases, currentVersion) {
+    const list = Array.isArray(releases) ? releases.filter((r) => !r.draft) : [];
+    const semverReleases = list
+      .map((r) => ({ release: r, parsed: parseSemver(r.tag_name) }))
+      .filter((x) => x.parsed)
+      .sort((a, b) => compareSemver(b.release.tag_name, a.release.tag_name));
+
+    if (semverReleases.length) {
+      const top = semverReleases[0].release;
+      const info = selectReleaseAssets(top);
+      return {
+        ...info,
+        hasUpdate: compareSemver(info.version, currentVersion) > 0,
+        isSemverRelease: true
+      };
+    }
+
+    const latestApk = list.find((r) => r.tag_name === 'apk-latest') || list[0];
+    if (!latestApk) return null;
+    const info = selectReleaseAssets(latestApk);
+    return {
+      ...info,
+      hasUpdate: false,
+      isSemverRelease: false
+    };
+  }
+
+  function createUpdateStateMachine(initialVersion = '1.5.4') {
+    const state = {
+      // idle | checking | up_to_date | available | needs_permission | downloading | verifying |
+      // ready_to_install | installing | installed | key_mismatch | browser_fallback | error
+      status: 'idle',
+      currentVersion: initialVersion,
+      latestVersion: '',
+      message: '',
+      percent: 0,
+      releaseInfo: null,
+      releasePageUrl: FALLBACK_RELEASE_URL,
+      nativeCapability: null
+    };
+    const listeners = new Set();
+
+    const notify = () => {
+      const snap = { ...state };
+      listeners.forEach((fn) => { try { fn(snap); } catch { /* ignore */ } });
+    };
+
+    const transition = (status, patch = {}) => {
+      state.status = status;
+      Object.assign(state, patch);
+      notify();
+      return { ...state };
+    };
+
+    return {
+      state: () => ({ ...state }),
+      subscribe(fn) { listeners.add(fn); return () => listeners.delete(fn); },
+      transition,
+      reset() {
+        return transition('idle', { message: '', percent: 0 });
+      }
+    };
+  }
+
+  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.4');
+
+  function lastReleasePageUrl() {
+    return machine.state().releasePageUrl || FALLBACK_RELEASE_URL;
+  }
+
+  function readNativeCapability(currentVersion) {
+    const native = window.PDLNative;
+    if (!native || typeof native.updaterCheck !== 'function') return null;
+    try {
+      const raw = native.updaterCheck(String(currentVersion || ''));
+      if (!raw) return null;
+      return typeof raw === 'string' ? JSON.parse(raw) : raw;
+    } catch {
+      return null;
+    }
+  }
+
+  if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
+    window.addEventListener('ql:updater-event', (event) => {
+      const d = event.detail || {};
+      const nextStatus = d.state || 'error';
+      const releasePageUrl = d.releasePageUrl || machine.state().releasePageUrl || FALLBACK_RELEASE_URL;
+      machine.transition(nextStatus, {
+        message: d.message || '',
+        percent: Number(d.percent) || 0,
+        releasePageUrl,
+        installedCert: d.installedCert || machine.state().installedCert || '',
+        downloadedCert: d.downloadedCert || machine.state().downloadedCert || ''
+      });
+      if (nextStatus === 'ready_to_install') {
+        const native = window.PDLNative;
+        if (native && typeof native.updaterVerifyAndInstall === 'function') {
+          try {
+            const started = native.updaterVerifyAndInstall(releasePageUrl);
+            if (started === false) {
+              machine.transition('error', {
+                message: 'Verified update could not be installed. Please retry from the Updates panel.',
+                releasePageUrl
+              });
+            }
+          } catch (err) {
+            machine.transition('error', {
+              message: `Install handoff failed: ${err?.message || 'unknown error'}`,
+              releasePageUrl
+            });
+          }
+        } else {
+          machine.transition('error', {
+            message: 'Native installer bridge is unavailable. Open the release page to install manually.',
+            releasePageUrl
+          });
+        }
+      }
+    });
+  }
+
+  async function checkForUpdates(currentVersion = machine.state().currentVersion) {
+    machine.transition('checking', { currentVersion, message: 'Checking GitHub releases…', percent: 0 });
+    const capability = readNativeCapability(currentVersion);
+    try {
+      const res = await fetch(RELEASES_API, { headers: { Accept: 'application/vnd.github+json' } });
+      if (!res.ok) throw new Error(`GitHub returned HTTP ${res.status}`);
+      const releases = await res.json();
+      const info = pickLatestRelease(releases, currentVersion);
+      if (!info) {
+        return machine.transition('up_to_date', {
+          latestVersion: currentVersion,
+          nativeCapability: capability,
+          message: `You are on v${currentVersion}. No releases published yet.`
+        });
+      }
+      if (info.hasUpdate) {
+        return machine.transition('available', {
+          latestVersion: info.version,
+          releaseInfo: info,
+          releasePageUrl: info.releasePageUrl,
+          nativeCapability: capability,
+          message: `Update available: v${info.version} (current v${currentVersion}).`
+        });
+      }
+      return machine.transition('up_to_date', {
+        latestVersion: info.version || currentVersion,
+        releaseInfo: info,
+        releasePageUrl: info.releasePageUrl,
+        nativeCapability: capability,
+        message: info.isSemverRelease
+          ? `You are up to date on v${currentVersion}.`
+          : `Current v${currentVersion}. Latest release tag is "${info.tag}".`
+      });
+    } catch (err) {
+      return machine.transition('error', {
+        nativeCapability: capability,
+        message: `Update check failed: ${err?.message || 'offline'}`
+      });
+    }
+  }
+
+  function startInstall() {
+    const st = machine.state();
+    const info = st.releaseInfo;
+    if (!info || !info.apkUrl) {
+      machine.transition('error', { message: 'No APK download URL found in release.' });
+      return false;
+    }
+    const releasePageUrl = info.releasePageUrl || lastReleasePageUrl();
+    if (!info.sha256SumsUrl) {
+      machine.transition('error', {
+        message: 'Release is missing SHA256SUMS.txt; open the release page to verify and install manually.',
+        releasePageUrl
+      });
+      return false;
+    }
+    const native = window.PDLNative;
+    if (!native
+        || typeof native.updaterDownload !== 'function'
+        || typeof native.updaterVerifyAndInstall !== 'function') {
+      machine.transition('browser_fallback', {
+        message: 'In-app APK self-update runs inside the Android APK. Open the release page to download the APK and install it manually.',
+        releasePageUrl
+      });
+      return false;
+    }
+
+    const capability = readNativeCapability(st.currentVersion) || st.nativeCapability || {};
+    if (capability.canRequestPackageInstalls === false) {
+      machine.transition('needs_permission', {
+        nativeCapability: capability,
+        message: 'Enable "Install unknown apps" for Quantum Lab so it can install the verified update.',
+        releasePageUrl
+      });
+      return false;
+    }
+
+    machine.transition('downloading', {
+      nativeCapability: capability,
+      message: 'Starting verified download…',
+      percent: 2,
+      releasePageUrl
+    });
+    let started = false;
+    try {
+      started = native.updaterDownload(
+        info.apkUrl,
+        info.sha256SumsUrl,
+        info.apkName,
+        releasePageUrl
+      );
+    } catch (err) {
+      machine.transition('error', {
+        message: `Download failed to start: ${err?.message || 'unknown error'}`,
+        releasePageUrl
+      });
+      return false;
+    }
+    if (started === false) {
+      machine.transition('error', {
+        message: 'The Android updater did not start the download. Please retry.',
+        releasePageUrl
+      });
+      return false;
+    }
+    return true;
+  }
+
+  function verifyAndInstall() {
+    const native = window.PDLNative;
+    if (!native || typeof native.updaterVerifyAndInstall !== 'function') {
+      machine.transition('browser_fallback', {
+        message: 'In-app APK self-update runs inside the Android APK. Open the release page to install manually.',
+        releasePageUrl: lastReleasePageUrl()
+      });
+      return false;
+    }
+    return Boolean(native.updaterVerifyAndInstall(lastReleasePageUrl()));
+  }
+
+  function openUnknownSourcesSettings() {
+    return Boolean(window.PDLNative?.updaterOpenUnknownSourcesSettings?.());
+  }
+
+  function relaunchApp() {
+    window.PDLNative?.updaterRelaunchApp?.();
+  }
+
+  window.PDLUpdater = {
+    REPO,
+    FALLBACK_RELEASE_URL,
+    KEY_MISMATCH_MESSAGE,
+    parseSemver,
+    compareSemver,
+    parseSha256Sums,
+    verifyChecksum,
+    verifySigningCerts,
+    selectReleaseAssets,
+    pickLatestRelease,
+    createUpdateStateMachine,
+    machine,
+    subscribe(fn) { return machine.subscribe(fn); },
+    checkForUpdates,
+    startInstall,
+    verifyAndInstall,
+    openUnknownSourcesSettings,
+    relaunchApp
+  };
+})();

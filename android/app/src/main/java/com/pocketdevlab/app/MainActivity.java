@@ -91,6 +91,7 @@ public class MainActivity extends Activity {
     private LinuxManager linuxManager;
     private CliBridge cliBridge;
     private BrowserController browserController;
+    private AppUpdater appUpdater;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -130,6 +131,7 @@ public class MainActivity extends Activity {
         linuxManager = new LinuxManager(this, (event, payload) -> emitToWeb(event, payload));
         cliBridge = new CliBridge(this, linuxManager, (event, payload) -> emitToWeb(event, payload));
         browserController = new BrowserController(this);
+        appUpdater = new AppUpdater(this, (event, payload) -> emitUpdaterEvent(payload));
 
         webView.addJavascriptInterface(new NativeBridge(), "PDLNative");
         webView.setWebViewClient(new LocalAssetClient());
@@ -175,6 +177,10 @@ public class MainActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        if (appUpdater != null) {
+            appUpdater.shutdown();
+            appUpdater = null;
+        }
         if (cliBridge != null) {
             cliBridge.shutdown();
             cliBridge = null;
@@ -214,6 +220,28 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript(script, null);
             }
         });
+    }
+
+    /** Pushes native updater state into the WebView state machine. */
+    private void emitUpdaterEvent(JSONObject payload) {
+        if (webView == null) return;
+        String json = payload == null ? "{}" : payload.toString();
+        String script = "window.dispatchEvent(new CustomEvent('ql:updater-event',{detail:JSON.parse("
+                + JSONObject.quote(json) + ")}))";
+        runOnUiThread(() -> {
+            if (webView != null) {
+                webView.evaluateJavascript(script, null);
+            }
+        });
+    }
+
+    private AppUpdater ensureAppUpdater() {
+        AppUpdater updater = appUpdater;
+        if (updater == null) {
+            updater = new AppUpdater(this, (event, payload) -> emitUpdaterEvent(payload));
+            appUpdater = updater;
+        }
+        return updater;
     }
 
     private void openExternally(Uri uri) {
@@ -366,7 +394,7 @@ public class MainActivity extends Activity {
                 obj.put("sdkInt", Build.VERSION.SDK_INT);
                 obj.put("release", Build.VERSION.RELEASE);
                 obj.put("model", Build.MODEL);
-                obj.put("versionName", "1.0.0");
+                obj.put("versionName", "1.5.4");
                 obj.put("keystore", "AndroidKeyStore-AES256-GCM");
                 return obj.toString();
             } catch (Exception e) {
@@ -704,6 +732,33 @@ public class MainActivity extends Activity {
         public void linuxStopCli(String cliId) {
             CliBridge bridge = ensureCliBridge();
             if (bridge != null) bridge.stopCli(cliId);
+        }
+
+        /* ---------------- in-app APK self-update ---------------- */
+
+        @JavascriptInterface
+        public String updaterCheck(String currentVersion) {
+            return ensureAppUpdater().checkJson(currentVersion);
+        }
+
+        @JavascriptInterface
+        public boolean updaterDownload(String apkUrl, String sha256SumsUrl, String expectedFilename, String releasePageUrl) {
+            return ensureAppUpdater().download(apkUrl, sha256SumsUrl, expectedFilename, releasePageUrl);
+        }
+
+        @JavascriptInterface
+        public boolean updaterVerifyAndInstall(String releasePageUrl) {
+            return ensureAppUpdater().verifyAndInstall(releasePageUrl);
+        }
+
+        @JavascriptInterface
+        public boolean updaterOpenUnknownSourcesSettings() {
+            return ensureAppUpdater().openUnknownSourcesSettings();
+        }
+
+        @JavascriptInterface
+        public void updaterRelaunchApp() {
+            ensureAppUpdater().relaunchApp();
         }
 
         @JavascriptInterface

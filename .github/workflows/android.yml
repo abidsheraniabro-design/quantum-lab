@@ -69,7 +69,15 @@ jobs:
         if: steps.signing.outputs.enabled == 'true'
         run: |
           APKSIGNER=$(find "$ANDROID_HOME/build-tools" -name apksigner -type f | sort -V | tail -1)
-          "$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk
+          CERTS=$("$APKSIGNER" verify --print-certs android/app/build/outputs/apk/release/app-release.apk)
+          echo "$CERTS"
+          # Pin the update-channel signing key (v1.5.2 through v1.5.4 use this same certificate).
+          # If the CI secret changes, fail instead of publishing an APK that cannot update in place.
+          EXPECTED_SHA256="109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e"
+          if ! echo "$CERTS" | grep -qi "certificate SHA-256 digest: ${EXPECTED_SHA256}"; then
+            echo "::error::Release signing certificate does not match the pinned in-place update key (${EXPECTED_SHA256})."
+            exit 1
+          fi
 
       - name: Collect APKs
         run: |
@@ -78,13 +86,18 @@ jobs:
           if [ -f android/app/build/outputs/apk/release/app-release.apk ]; then
             cp android/app/build/outputs/apk/release/app-release.apk dist/pocket-dev-lab-release.apk
           fi
-          ls -lh dist
+          cd dist
+          sha256sum *.apk > SHA256SUMS.txt
+          cat SHA256SUMS.txt
+          ls -lh
 
       - name: Upload APK artifacts
         uses: actions/upload-artifact@v4
         with:
           name: pocket-dev-lab-${{ github.run_number }}
-          path: dist/*.apk
+          path: |
+            dist/*.apk
+            dist/SHA256SUMS.txt
           retention-days: 14
           if-no-files-found: error
 
@@ -99,7 +112,7 @@ jobs:
               --notes "Built automatically from main by GitHub Actions. Install pocket-dev-lab-release.apk over older versions to update. The debug APK stays available only as a workflow artifact."
           fi
           if [ -f dist/pocket-dev-lab-release.apk ]; then
-            gh release upload apk-latest dist/pocket-dev-lab-release.apk --clobber
+            gh release upload apk-latest dist/pocket-dev-lab-release.apk dist/SHA256SUMS.txt --clobber
           else
             echo "::warning::No signed release APK was built; the debug APK is kept as a workflow artifact only."
           fi

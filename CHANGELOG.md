@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.5.4] — 2026-12-23
+
+### Added
+- Added the in-app APK self-update state machine in `web/updater.js`: release discovery from GitHub releases, semver comparison, SHA256SUMS.txt parsing, SHA-256 checksum verification, signing-certificate comparison, and browser fallback when the Android updater bridge is unavailable.
+- Wired `web/updater.js` into `web/index.html` and the service worker cache (`ql-shell-v1.5.4`). The Settings → About Updates panel now checks GitHub releases and exposes install, permission, restart, and release-page actions based on updater state.
+- Added `AppUpdater.java` and `MainActivity.NativeBridge` methods `updaterCheck`, `updaterDownload`, and `updaterVerifyAndInstall`, delegating to the new two-stage Android updater flow. Stage 1 downloads and verifies the APK against SHA256SUMS.txt, package ID, and the installed signing certificate; stage 2 installs in place via `PackageInstaller.Session` (`MODE_FULL_INSTALL`) on Android 10+ and via a `FileProvider` `ACTION_VIEW` fallback on Android 8/9 and older.
+- Added the Android `REQUEST_INSTALL_PACKAGES` permission and dynamic package-installer result receiver handling.
+- `AppUpdater` key-mismatch messaging is actionable: it states that the signing key differs, that uninstall is required, and to back up/export data first, then install the release APK manually.
+- `android.yml` now emits `SHA256SUMS.txt` for the built APKs and uploads it to the `apk-latest` release; it also pins the update-channel signing certificate (SHA-256 `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`) so a rotated key fails CI instead of breaking in-place updates.
+- Added `tests/updater.test.mjs` (SHA256SUMS parsing, checksum verification, same-key vs key mismatch with actionable message, release picking, state machine transitions, browser fallback, native download → ready_to_install → verify/install handoff, and static wiring checks). Included in `npm test`.
+- Confirmed the update channel is pinned to the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`; v1.5.2 and v1.5.3 were verified to match, and the v1.5.4 CI build must match or fail.
+
+### Not verified
+- Real-device in-app self-update installation (requires a phone with Android 10+ and the install-unknown-apps setting). CI compiles the Android app and runs static JS/Java wiring checks only.
+
 ## [1.5.3] — 2026-12-23
 
 ### Added
