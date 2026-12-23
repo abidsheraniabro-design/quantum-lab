@@ -84,7 +84,7 @@ PDL_TERM_TOKEN="$(openssl rand -hex 16)" node server/terminal-server.mjs
 - **Extensions Marketplace (`web/marketplace.js`)**: Installable functional plugins, service connectors, AI skill prompt packs, and local extension publisher.
 
 ### 7. Settings & Preferences (AntiGem-style)
-- **New settings hub (`web/settings.js`)**: opened from the gear, the drawer, or Profile → Settings & Preferences. 31 sections grouped like AntiGem (including the v1.5.5 Local Proxy and opencode.json sections), with live status badges and local persistence in `pdl.prefs.v1`.
+- **New settings hub (`web/settings.js`)**: opened from the gear, the drawer, or Profile → Settings & Preferences. 32 sections grouped like AntiGem (including the v1.5.5 Local Proxy and opencode.json sections), with live status badges and local persistence in `pdl.prefs.v1`.
 - **Themes & appearance**: Auto/Light/Dark modes, the full 25-palette gallery, chat text scaling from 75–160% with presets and live preview, code wrapping, compact chat, reduce-motion and header-icon toggles.
 - **Connectivity & agents**: WebSocket bridge URL/token with a real auth probe, MCP server registry with reachability checks, GitHub account status, agent enable/disable and global instructions, Antigravity/Claude/OpenCode provider pages.
 - **Tools & runtime**: terminal font/cursor/scrollback/palette controls applied to the live xterm, bundled Ubuntu install/start/stop controls, custom slash commands expanded in chat, permission presets and allow/deny/ask rules enforced on AI Run buttons, and a network inspector plus floating HUD.

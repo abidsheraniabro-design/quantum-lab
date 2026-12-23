@@ -20,6 +20,7 @@ concurrency:
 jobs:
   deploy:
     name: Deploy installable web app
+    if: github.ref == 'refs/heads/main' && github.event_name == 'push'
     environment:
       name: github-pages
       url: ${{ steps.deployment.outputs.page_url }}
