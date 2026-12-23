@@ -89,11 +89,11 @@ test('default fallback order is [deepseek, claude-cli] and getFailoverOrder buil
   const context = bootProviders();
   const PDL = context.PDLProviders;
 
-  assert.deepEqual(PDL.DEFAULT_FALLBACK_ORDER, ['deepseek', 'claude-cli']);
-  assert.deepEqual(PDL.loadAgentRouting().fallbackOrder, ['deepseek', 'claude-cli']);
-  assert.deepEqual(PDL.getFailoverOrder('gemini'), ['gemini', 'deepseek', 'claude-cli']);
-  assert.deepEqual(PDL.getFailoverOrder('deepseek'), ['deepseek', 'claude-cli']);
-  assert.deepEqual(PDL.getFailoverOrder('claude-cli'), ['claude-cli']);
+  assert.deepEqual(Array.from(PDL.DEFAULT_FALLBACK_ORDER), ['deepseek', 'claude-cli']);
+  assert.deepEqual(Array.from(PDL.loadAgentRouting().fallbackOrder), ['deepseek', 'claude-cli']);
+  assert.deepEqual(Array.from(PDL.getFailoverOrder('gemini')), ['gemini', 'deepseek', 'claude-cli']);
+  assert.deepEqual(Array.from(PDL.getFailoverOrder('deepseek')), ['deepseek', 'claude-cli']);
+  assert.deepEqual(Array.from(PDL.getFailoverOrder('claude-cli')), ['claude-cli', 'deepseek']);
 });
 
 test('complete() falls back to the next provider when the first one fails', async () => {
@@ -127,7 +127,7 @@ test('complete() respects skipFallback', async () => {
 test('streamComplete() falls back when the first provider fails with an HTTP error', async () => {
   const fetchImpl = async (url) => {
     if (String(url).includes('generativelanguage')) return { ok: false, status: 500, text: async () => '' };
-    return ndjsonResponse(['{"message":{"content":"deepseek stream reply"}}']);
+    return sseResponse(['data: {"choices":[{"delta":{"content":"deepseek stream reply"}}]}', 'data: [DONE]']);
   };
   const context = bootProviders({ fetchImpl });
   const PDL = context.PDLProviders;
@@ -145,7 +145,7 @@ test('streamComplete() falls back when the first provider fails with an HTTP err
 test('streamComplete() discards deltas from a provider that dies mid-stream', async () => {
   const fetchImpl = async (url) => {
     if (String(url).includes('generativelanguage')) return sseCrashResponse();
-    return ndjsonResponse(['{"message":{"content":"deepseek stream reply"}}']);
+    return sseResponse(['data: {"choices":[{"delta":{"content":"deepseek stream reply"}}]}', 'data: [DONE]']);
   };
   const context = bootProviders({ fetchImpl });
   const PDL = context.PDLProviders;
@@ -168,7 +168,7 @@ test('streamComplete() emits deltas of the first successful provider', async () 
         'data: {"candidates":[{"content":{"parts":[{"text":"beta"}]}}]}'
       ]);
     }
-    return ndjsonResponse(['{"message":{"content":"deepseek stream reply"}}']);
+    return sseResponse(['data: {"choices":[{"delta":{"content":"deepseek stream reply"}}]}', 'data: [DONE]']);
   };
   const context = bootProviders({ fetchImpl });
   const PDL = context.PDLProviders;
@@ -187,7 +187,7 @@ test('streamComplete() emits deltas of the first successful provider', async () 
 test('streamComplete() respects skipFallback', async () => {
   const fetchImpl = async (url) => {
     if (String(url).includes('generativelanguage')) return { ok: false, status: 500, text: async () => '' };
-    return ndjsonResponse(['{"message":{"content":"deepseek stream reply"}}']);
+    return sseResponse(['data: {"choices":[{"delta":{"content":"deepseek stream reply"}}]}', 'data: [DONE]']);
   };
   const context = bootProviders({ fetchImpl });
   const PDL = context.PDLProviders;

@@ -2,6 +2,7 @@ package com.pocketdevlab.app;
 
 import android.accounts.AccountManager;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.app.Notification;
 import android.app.NotificationChannel;
 import android.app.NotificationManager;
@@ -15,6 +16,7 @@ import android.graphics.Color;
 import android.net.Uri;
 import android.os.Build;
 import android.os.Bundle;
+import android.os.Looper;
 import android.provider.Settings;
 import android.security.keystore.KeyGenParameterSpec;
 import android.security.keystore.KeyProperties;
@@ -55,6 +57,9 @@ import java.util.HashMap;
 import java.util.Iterator;
 import java.util.Locale;
 import java.util.Map;
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 import javax.crypto.Cipher;
 import javax.crypto.KeyGenerator;
@@ -214,9 +219,17 @@ public class MainActivity extends Activity {
     /** Pushes a native Linux event into the WebView's terminal controller. */
     private void emitToWeb(String event, JSONObject payload) {
         if (webView == null) return;
-        String script = "window.PDLLinux&&window.PDLLinux.onEvent("
-                + JSONObject.quote(event) + ","
-                + JSONObject.quote(payload == null ? "{}" : payload.toString()) + ")";
+        String json = payload == null ? "{}" : payload.toString();
+        String script;
+        if ("proxy-status".equals(event)) {
+            // Local proxy state is consumed by web/proxy.js through its own event.
+            script = "window.dispatchEvent(new CustomEvent('ql:proxy-event',{detail:{event:'proxy-status',payload:JSON.parse("
+                    + JSONObject.quote(json) + ")}}))";
+        } else {
+            script = "window.PDLLinux&&window.PDLLinux.onEvent("
+                    + JSONObject.quote(event) + ","
+                    + JSONObject.quote(json) + ")";
+        }
         runOnUiThread(() -> {
             if (webView != null) {
                 webView.evaluateJavascript(script, null);
@@ -355,6 +368,58 @@ public class MainActivity extends Activity {
                 webView.evaluateJavascript(script, null);
             }
         });
+    }
+
+    /**
+     * Native approval dialog shown before the local OpenAI-compatible proxy
+     * is started. NativeBridge calls arrive on a WebView background thread so
+     * the latch lets the JS caller receive the result synchronously.
+     */
+    private boolean requestProxyApproval(int port, String token) {
+        if (Looper.myLooper() == Looper.getMainLooper()) return false;
+        final CountDownLatch latch = new CountDownLatch(1);
+        final AtomicBoolean approved = new AtomicBoolean(false);
+        String masked = token.length() > 8
+                ? token.substring(0, 4) + "…" + token.substring(token.length() - 4)
+                : "••••";
+        String message = "Expose an OpenAI-compatible endpoint on http://127.0.0.1:" + port
+                + "/v1/chat/completions using the encrypted vault token (" + masked + ").\n\n"
+                + "The proxy runs with Node inside the bundled Ubuntu/PRoot runtime and binds to "
+                + "127.0.0.1 only. Every request must send Authorization: Bearer <token>.";
+        runOnUiThread(() -> {
+            try {
+                if (isFinishing()) {
+                    latch.countDown();
+                    return;
+                }
+                new AlertDialog.Builder(MainActivity.this)
+                        .setTitle("Start local proxy?")
+                        .setMessage(message)
+                        .setPositiveButton("Start proxy", (dialog, which) -> {
+                            approved.set(true);
+                            latch.countDown();
+                        })
+                        .setNegativeButton("Cancel", (dialog, which) -> {
+                            approved.set(false);
+                            latch.countDown();
+                        })
+                        .setOnCancelListener(dialog -> {
+                            approved.set(false);
+                            latch.countDown();
+                        })
+                        .show();
+            } catch (Exception e) {
+                Log.w(TAG, "Could not show proxy approval dialog", e);
+                latch.countDown();
+            }
+        });
+        try {
+            latch.await(120, TimeUnit.SECONDS);
+        } catch (InterruptedException e) {
+            Thread.currentThread().interrupt();
+            return false;
+        }
+        return approved.get();
     }
 
     /** Native bridge exposed only to the local app.local origin. */
@@ -636,6 +701,55 @@ public class MainActivity extends Activity {
             MobileOptimizationService.stopWork();
         }
 
+        /* ---------------- local OpenAI-compatible proxy (server/proxy.mjs) ---------------- */
+
+        @JavascriptInterface
+        public String proxyStart(String token, int port, String baseUrl) {
+            JSONObject result = new JSONObject();
+            try {
+                if (linuxManager == null) {
+                    result.put("ok", false);
+                    result.put("error", "Linux runtime unavailable");
+                    return result.toString();
+                }
+                if (token == null || !token.matches("[A-Za-z0-9_-]{16,128}")) {
+                    result.put("ok", false);
+                    result.put("error", "Invalid proxy token (16-128 safe characters required)");
+                    return result.toString();
+                }
+                if (port < 1024 || port > 65535) {
+                    result.put("ok", false);
+                    result.put("error", "Proxy port must be between 1024 and 65535");
+                    return result.toString();
+                }
+                if (!requestProxyApproval(port, token)) {
+                    result.put("ok", false);
+                    result.put("code", "APPROVAL_CANCELLED");
+                    result.put("error", "Proxy start cancelled");
+                    return result.toString();
+                }
+                return linuxManager.startLocalProxy(token, port, baseUrl);
+            } catch (Exception e) {
+                try {
+                    result.put("ok", false);
+                    result.put("error", e.getMessage() != null ? e.getMessage() : "Could not start proxy");
+                } catch (Exception ignored) { }
+                return result.toString();
+            }
+        }
+
+        @JavascriptInterface
+        public String proxyStop() {
+            if (linuxManager == null) return "{\"ok\":false,\"running\":false,\"error\":\"Linux runtime unavailable\"}";
+            return linuxManager.stopLocalProxy();
+        }
+
+        @JavascriptInterface
+        public String proxyStatus() {
+            if (linuxManager == null) return "{\"ok\":false,\"running\":false}";
+            return linuxManager.localProxyStatus();
+        }
+
         /* ---------------- agent working notification ---------------- */
 
         @JavascriptInterface
@@ -644,9 +758,11 @@ public class MainActivity extends Activity {
                 NotificationManager manager = (NotificationManager) getSystemService(NOTIFICATION_SERVICE);
                 if (manager == null) return;
                 if (working) {
-                    NotificationChannel channel = new NotificationChannel(
-                            AGENT_WORKING_CHANNEL, "Quantum Lab agents", NotificationManager.IMPORTANCE_LOW);
-                    manager.createNotificationChannel(channel);
+                    if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+                        NotificationChannel channel = new NotificationChannel(
+                                AGENT_WORKING_CHANNEL, "Quantum Lab agents", NotificationManager.IMPORTANCE_LOW);
+                        manager.createNotificationChannel(channel);
+                    }
                     Notification.Builder builder = Build.VERSION.SDK_INT >= Build.VERSION_CODES.O
                             ? new Notification.Builder(MainActivity.this, AGENT_WORKING_CHANNEL)
                             : new Notification.Builder(MainActivity.this);

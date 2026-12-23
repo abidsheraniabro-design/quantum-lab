@@ -6,6 +6,7 @@ const ASSETS = [
   './styles.css',
   './workspace.css',
   './vault.js',
+  './proxy.js',
   './settings.js',
   './updater.js',
   './providers.js',

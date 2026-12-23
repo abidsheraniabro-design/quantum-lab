@@ -84,8 +84,15 @@ def syncWebAssets = tasks.register('syncWebAssets', Copy) {
     }
     into(generatedAssetsRoot.map { it.dir('www') })
 }
+// Bundle server/proxy.mjs so the native bridge can run it with the bundled
+// Ubuntu/PRoot Node runtime without shipping a second copy in the repo.
+def proxySource = rootProject.file('../server/proxy.mjs')
+def syncProxyAsset = tasks.register('syncProxyAsset', Copy) {
+    from(proxySource)
+    into(generatedAssetsRoot.map { it.dir('server') })
+}
 android.sourceSets.main.assets.srcDirs += generatedAssetsRoot.get().asFile
-tasks.named('preBuild').configure { dependsOn syncWebAssets }
+tasks.named('preBuild').configure { dependsOn syncWebAssets, syncProxyAsset }
 tasks.named('clean').configure { delete generatedAssetsRoot }
 
 dependencies {

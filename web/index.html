@@ -516,10 +516,17 @@
     </div>
   </div>
 
+  <div class="proxy-banner" id="proxyBanner" role="status" aria-live="polite" hidden>
+    <span class="proxy-banner-dot" aria-hidden="true"></span>
+    <span class="proxy-banner-text">Local proxy running on <code id="proxyBannerPort">127.0.0.1:8787</code></span>
+    <button type="button" class="btn ghost sm" id="proxyBannerStop">Stop</button>
+  </div>
+
   <div class="toast" id="toast" role="status" aria-live="polite" hidden></div>
 
   <script src="./vendor/editor.bundle.js"></script>
   <script src="./vault.js"></script>
+  <script src="./proxy.js"></script>
   <script src="./settings.js"></script>
   <script src="./updater.js"></script>
   <script src="./providers.js"></script>

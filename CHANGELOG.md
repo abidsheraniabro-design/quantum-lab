@@ -7,9 +7,13 @@
 - Wired `web/agents.js` to `window.PDNative.notifyAgentWorking(true|false)` based on `runtime.busy` and non-idle `runtime.agentStatuses`; `MainActivity.NativeBridge.notifyAgentWorking` posts or clears a persistent agent-working notification.
 - Added a `visualViewport` resize listener in `web/terminal.js` (`mount`) so the terminal refits when the mobile keyboard changes the viewport.
 - Bumped version strings to 1.5.5 across `package.json`, `android/app/build.gradle`, `MainActivity.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/index.html`, `web/updater.js`, and the wiring tests. Added `tests/mobile-optimization.test.mjs` to `npm test`.
+- Wired `MobileOptimizationService.startWork` into `CliBridge.startSession` (when the long-lived child spawns) and `refreshMobileOptimization()` to stop the service when the last CLI session stops or exits. Fixed `MobileOptimizationService.stopWork` to send `ACTION_STOP` via `startService()` (not `startForegroundService()`) so Android O+ does not require `startForeground()` for a stop-only command, and guarded `NotificationChannel` creation in `MainActivity.notifyAgentWorking` with `Build.VERSION.SDK_INT >= Build.VERSION_CODES.O`.
+- Wired local OpenAI-compatible proxy `server/proxy.mjs` into the app: `web/proxy.js` controller, Settings → Local Proxy (status, port, token, copy/rotate/save/start/stop), running banner + Stop button in `web/index.html`, service worker cache entry, vault token generation/storage (`proxy.token`), native `AlertDialog` approval in `MainActivity.NativeBridge.proxyStart`, and `LinuxManager` launch of the bundled proxy asset through PRoot Node with `PROXY_TOKEN`/`PROXY_PORT`/`PROXY_BASE_URL` env vars on `127.0.0.1`. Added `tests/proxy-wiring.test.mjs` static/runtime/UI and auth-rejection tests.
+- Fixed `tests/provider-failover.test.mjs` (cross-realm array comparisons and DeepSeek SSE mocks) and added it to `package.json`'s `test` script so `npm test` includes all test files.
+- Documented the implemented `opencode.json` import/export defaults and actions in Settings.
 
 ### Not verified
-- Real-device foreground service, wake-lock retention, notification delivery, and keyboard reflow behavior (CI compiles the Java sources and runs static/JS wiring checks only).
+- Real-device foreground service, wake-lock retention, notification delivery, CliBridge wake-service lifecycle, proxy start/stop/native approval/banner under the bundled PRoot Node runtime, keyboard reflow behavior, real Claude/Codex/OpenCode/Gemini CLI harness execution, browser-agent WebView runtime, and in-app self-update installation (CI compiles the Java sources and runs static/JS wiring tests only).
 
 ## [1.5.4] — 2026-12-23
 
@@ -19,7 +23,7 @@
 - Added `AppUpdater.java` and `MainActivity.NativeBridge` methods `updaterCheck`, `updaterDownload`, and `updaterVerifyAndInstall`, delegating to the new two-stage Android updater flow. Stage 1 downloads and verifies the APK against SHA256SUMS.txt, package ID, and the installed signing certificate; stage 2 installs in place via `PackageInstaller.Session` (`MODE_FULL_INSTALL`) on Android 10+ and via a `FileProvider` `ACTION_VIEW` fallback on Android 8/9 and older.
 - Added the Android `REQUEST_INSTALL_PACKAGES` permission and dynamic package-installer result receiver handling.
 - `AppUpdater` key-mismatch messaging is actionable: it states that the signing key differs, that uninstall is required, and to back up/export data first, then install the release APK manually.
-- `android.yml` now emits `SHA256SUMS.txt` for the built APKs and uploads it to the `apk-latest` release; it also pins the update-channel signing certificate (SHA-256 `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`) so a rotated key fails CI instead of breaking in-place updates.
+- `android.yml` now emits `SHA256SUMS.txt` for the built APKs and uploads it to the `apk-latest` release; it also pins the update-channel signing certificate (SHA-256 `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`) so a rotated key fails CI. An in-place update remains unverified on a real device.
 - Added `tests/updater.test.mjs` (SHA256SUMS parsing, checksum verification, same-key vs key mismatch with actionable message, release picking, state machine transitions, browser fallback, native download → ready_to_install → verify/install handoff, and static wiring checks). Included in `npm test`.
 - Confirmed the update channel is pinned to the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`; v1.5.2, v1.5.3, and v1.5.4 were verified to match.
 
@@ -29,10 +33,10 @@
 ## [1.5.3] — 2026-12-23
 
 ### Added
-- Added `server/cli-bridge.mjs`: a real long-lived CLI bridge keeping one child process per CLI (`claude`, `codex`, `opencode`, `gemini`) with `shell:false`, stdio pipes, line-delimited JSON framing, request/response ids, `AbortController` timeouts, malformed-line error events, crash reporting/respawn, clean shutdown, and secret-stripped child environments.
+- Added `server/cli-bridge.mjs`: a persistent CLI bridge module with `shell:false`, stdio pipes, line-delimited JSON framing, request/response ids, `AbortController` timeouts, malformed-line error events, crash reporting/respawn, clean shutdown, and secret-stripped child environments. The wired Android path keeps a persistent child for Claude; Codex/OpenCode/Gemini run per-prompt and long-lived sessions for them are planned.
 - Reworked `server/cli-adapter.mjs` into a pure protocol adapter: safe argv builders for Claude (`--print --input-format=stream-json --output-format=stream-json --verbose`, verified against CLI `--help`), Codex (`exec --json`, verified per-prompt), OpenCode (`run --format json`, verified per-prompt), and Gemini (`-p`, unverified); `agy`/`dsh` are not wrapped. Added Claude stream-json normalization and tool-approval decision handling.
 - Wired `web/cli-bridge.js` into `web/index.html`, `web/sw.js`, and `web/terminal.js` (`ql:cli-event` forwarding). `web/providers.js` now tries the bridge and falls back to the existing shell-free argv harness path when unavailable.
-- Added `CliBridge.java` and `MainActivity.NativeBridge` methods `linuxDiscoverCli`, `linuxConfirmAndStartCli`, `linuxSendCliLine`, and `linuxStopCli` running the persistent CLI inside Ubuntu/PRoot with a native first-use approval dialog showing binary path and version.
+- Added `CliBridge.java` and `MainActivity.NativeBridge` methods `linuxDiscoverCli`, `linuxConfirmAndStartCli`, `linuxSendCliLine`, and `linuxStopCli` running the persistent Claude child inside Ubuntu/PRoot with a native first-use approval dialog showing binary path and version; Codex/OpenCode/Gemini use per-prompt execution.
 - Added fake-CLI protocol tests (`tests/cli-bridge.test.mjs`) covering round-trip streaming, tool approval/denial, malformed lines, timeout, crash/respawn, env secret stripping, and shutdown, plus adapter/wiring tests (`tests/cli-bridge-wiring.test.mjs`). Included both in `npm test`.
 
 ### Not verified

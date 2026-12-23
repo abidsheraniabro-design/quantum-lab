@@ -120,3 +120,55 @@ test('version strings are 1.5.5', () => {
   includes(text('web/index.html'), 'v1.5.5');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
 });
+
+test('MobileOptimizationService stopWork uses startService (never startForegroundService) for ACTION_STOP on Android O+', () => {
+  const service = text('android/app/src/main/java/com/pocketdevlab/app/MobileOptimizationService.java');
+  includes(service, 'ACTION_STOP', 'stop action constant');
+  includes(service, 'app.startService(intent);', 'stop must use startService');
+  const stopStart = service.indexOf('private static void dispatchStopIntent');
+  const stopMethod = service.slice(stopStart, service.indexOf('@Override', stopStart));
+  assert.ok(stopMethod.length > 0, 'dispatchStopIntent must exist');
+  assert.ok(!stopMethod.includes('startForegroundService'), 'stop must not call startForegroundService');
+  const startMethod = service.indexOf('private static void dispatchStartIntent');
+  assert.ok(service.indexOf('app.startForegroundService(intent)', startMethod) > startMethod);
+  const stopBranch = service.slice(service.indexOf('ACTION_STOP.equals(intent.getAction())'));
+  const branch = stopBranch.slice(0, stopBranch.indexOf('return START_NOT_STICKY;'));
+  assert.ok(!branch.includes('startForeground('), 'stop branch must not rely on startForeground before stopSelf');
+  assert.ok(branch.includes('stopForeground(STOP_FOREGROUND_REMOVE)'), 'stop branch cleans up foreground notification');
+  assert.ok(branch.includes('stopSelf()'), 'stop branch stops the service');
+});
+
+test('MainActivity guards NotificationChannel creation with Android O check', () => {
+  const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
+  const idx = activity.indexOf('public void notifyAgentWorking(boolean working)');
+  assert.ok(idx > -1, 'notifyAgentWorking exists');
+  const method = activity.slice(idx);
+  const workingBranch = method.slice(method.indexOf('if (working)'));
+  const channelCall = workingBranch.indexOf('new NotificationChannel(');
+  assert.ok(channelCall > -1, 'channel is created when working');
+  const before = workingBranch.slice(0, channelCall);
+  assert.match(before, /if \(Build\.VERSION\.SDK_INT >= Build\.VERSION_CODES\.O\)\s*\{\s*NotificationChannel channel =\s*$/, 'channel creation must be inside Android O guard');
+  assert.ok(!before.includes('if (working) {') || before.lastIndexOf('Build.VERSION.SDK_INT >= Build.VERSION_CODES.O') > before.lastIndexOf('if (working) {'), 'O guard must follow if (working)');
+});
+
+test('CliBridge starts MobileOptimizationService with long-lived session and stops it when the last session ends', () => {
+  const bridge = text('android/app/src/main/java/com/pocketdevlab/app/linux/CliBridge.java');
+  includes(bridge, 'import com.pocketdevlab.app.MobileOptimizationService;');
+  includes(bridge, 'MobileOptimizationService.startWork("cli-bridge:" + cliId, appContext);');
+  includes(bridge, 'MobileOptimizationService.stopWork();');
+  includes(bridge, 'private void refreshMobileOptimization()');
+  const startIdx = bridge.indexOf('private Session startSession(');
+  const spawnIdx = bridge.indexOf('Process process = builder.start();', startIdx);
+  const serviceIdx = bridge.indexOf('MobileOptimizationService.startWork("cli-bridge:" + cliId, appContext);', startIdx);
+  assert.ok(spawnIdx > startIdx && serviceIdx > spawnIdx, 'wake service starts when the persistent child spawns');
+  const stopIdx = bridge.indexOf('public void stopCli(String cliId)');
+  const stopBody = bridge.slice(stopIdx, bridge.indexOf('public void shutdown()', stopIdx));
+  assert.ok(stopBody.indexOf('session.stop(true)') > -1, 'stopCli stops child');
+  assert.ok(stopBody.indexOf('refreshMobileOptimization()') > stopBody.indexOf('session.stop(true)'), 'stopCli refreshes service after stopping child');
+  const refreshBody = bridge.slice(bridge.indexOf('private void refreshMobileOptimization()'));
+  const refresh = refreshBody.slice(0, refreshBody.indexOf('private void validateCliId'));
+  assert.ok(refresh.indexOf('MobileOptimizationService.startWork') > -1, 'refresh starts service while any session alive');
+  assert.ok(refresh.indexOf('MobileOptimizationService.stopWork') > refresh.indexOf('MobileOptimizationService.startWork'), 'refresh stops service when no session alive');
+  const readBody = bridge.slice(bridge.indexOf('private void readLoop('), bridge.indexOf('private void drainErr('));
+  assert.ok(readBody.indexOf('sessions.remove(session.cliId)') > -1 && readBody.indexOf('refreshMobileOptimization()') > readBody.indexOf('sessions.remove(session.cliId)'), 'exited child clears wake service when last session exits');
+});

@@ -7,6 +7,8 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.Log;
 
+import com.pocketdevlab.app.MobileOptimizationService;
+
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
@@ -160,6 +162,7 @@ public final class CliBridge {
             Session existing = sessions.get(cliId);
             if (existing != null && existing.isAlive()) {
                 if (guestPath.equals(existing.guestPath) && selectedMode.equals(existing.mode)) {
+                    refreshMobileOptimization();
                     JSONObject out = new JSONObject();
                     out.put("ok", true);
                     out.put("cliId", cliId);
@@ -173,6 +176,7 @@ public final class CliBridge {
 
             Session session = startSession(cliId, guestPath, selectedMode);
             sessions.put(cliId, session);
+            refreshMobileOptimization();
 
             JSONObject out = new JSONObject();
             out.put("ok", true);
@@ -201,6 +205,7 @@ public final class CliBridge {
         Session session = sessions.remove(cliId);
         if (session == null) return;
         session.stop(true);
+        refreshMobileOptimization();
     }
 
     /** Stops every persistent CLI child; called from Activity.onDestroy. */
@@ -209,6 +214,27 @@ public final class CliBridge {
             stopCli(cliId);
         }
         sessions.clear();
+        refreshMobileOptimization();
+    }
+
+    /**
+     * Keeps the Android foreground service + wake lock active while at least
+     * one long-lived CLI child process is running, and releases it when the
+     * last session stops or exits.
+     */
+    private void refreshMobileOptimization() {
+        boolean anyAlive = false;
+        for (Session session : sessions.values()) {
+            if (session != null && session.isAlive()) {
+                anyAlive = true;
+                break;
+            }
+        }
+        if (anyAlive) {
+            MobileOptimizationService.startWork("cli-bridge", appContext);
+        } else {
+            MobileOptimizationService.stopWork();
+        }
     }
 
     private void validateCliId(String cliId) {
@@ -418,6 +444,7 @@ public final class CliBridge {
         LinuxSession.applyProotEnvironment(builder, installer);
 
         Process process = builder.start();
+        MobileOptimizationService.startWork("cli-bridge:" + cliId, appContext);
         Session session = new Session(cliId, guestPath, mode, process);
         Thread reader = new Thread(() -> readLoop(session), "pdl-cli-reader-" + cliId);
         reader.setDaemon(true);
@@ -447,7 +474,10 @@ public final class CliBridge {
         } catch (InterruptedException e) {
             Thread.currentThread().interrupt();
         }
-        if (sessions.get(session.cliId) == session) sessions.remove(session.cliId);
+        if (sessions.get(session.cliId) == session) {
+            sessions.remove(session.cliId);
+            refreshMobileOptimization();
+        }
         session.closeStdin();
         JSONObject payload = new JSONObject();
         try {

@@ -1358,6 +1358,23 @@ html.set-hide-top-icons #topNewChatBtn, html.set-hide-top-icons #themeBtn { disp
 }
 .ql-hud-dot { width: 6px; height: 6px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 6px var(--accent); }
 
+/* Local OpenAI-compatible proxy banner */
+.proxy-banner {
+  position: fixed; left: 50%; transform: translateX(-50%);
+  top: calc(8px + env(safe-area-inset-top, 0px)); z-index: 120;
+  display: flex; align-items: center; gap: 8px; max-width: calc(100vw - 20px);
+  padding: 6px 8px 6px 10px; border-radius: 99px;
+  background: rgba(7, 11, 16, 0.94); border: 1px solid var(--accent-soft);
+  color: var(--text); font-size: 11px; backdrop-filter: blur(10px);
+  box-shadow: 0 10px 30px -12px rgba(0, 0, 0, 0.8);
+}
+.proxy-banner[hidden] { display: none; }
+.proxy-banner-dot { width: 7px; height: 7px; border-radius: 50%; background: var(--accent); box-shadow: 0 0 7px var(--accent); flex: none; }
+.proxy-banner-text { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.proxy-banner code { font-family: var(--mono); font-size: 10px; }
+.proxy-banner .btn { padding: 4px 9px; flex: none; }
+html.theme-light .proxy-banner { background: rgba(255, 255, 255, 0.96); }
+
 html.theme-light .settings-topbar { background: rgba(255, 255, 255, 0.94); }
 html.theme-light .settings-list, html.theme-light .set-card, html.theme-light .settings-hero, html.theme-light .set-timeline-card, html.theme-light .palette-card { background: #ffffff; }
 html.theme-light .set-badge { background: rgba(15, 23, 42, 0.05); }

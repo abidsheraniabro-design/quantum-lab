@@ -54,6 +54,9 @@ public final class LinuxManager {
     private final AtomicBoolean starting = new AtomicBoolean(false);
     private final ConcurrentHashMap<String, Process> activeStreams = new ConcurrentHashMap<>();
     private volatile String projectId;
+    private volatile Process localProxyProcess;
+    private volatile int localProxyPort = 8787;
+    private volatile String localProxyError = "";
 
     public LinuxManager(Context context, EventSink sink) {
         this.context = context.getApplicationContext();
@@ -199,6 +202,7 @@ public final class LinuxManager {
     }
 
     public void shutdown() {
+        stopLocalProxy();
         for (Process p : activeStreams.values()) {
             try { p.destroyForcibly(); } catch (Exception ignored) { }
         }
@@ -206,6 +210,213 @@ public final class LinuxManager {
         session.stop();
         io.shutdownNow();
         commands.shutdownNow();
+    }
+
+    /* ---------------- local OpenAI-compatible proxy (server/proxy.mjs) ---------------- */
+
+    /**
+     * Writes the bundled server/proxy.mjs into the Ubuntu rootfs and starts it
+     * with the bundled Node 18 inside PRoot. The server itself enforces
+     * loopback-only binding and Bearer-token auth; approval is requested by
+     * MainActivity before this method is called.
+     */
+    public synchronized String startLocalProxy(String token, int port, String baseUrl) {
+        JSONObject out = new JSONObject();
+        try {
+            if (token == null || !token.matches("[A-Za-z0-9_-]{16,128}")) {
+                throw new IOException("Invalid proxy token");
+            }
+            if (port < 1024 || port > 65535) {
+                throw new IOException("Proxy port must be between 1024 and 65535");
+            }
+            String base = baseUrl == null || baseUrl.trim().isEmpty()
+                    ? "http://127.0.0.1:8080/v1"
+                    : baseUrl.trim();
+            if (!isAllowedProxyBaseUrl(base)) {
+                throw new IOException("Proxy base URL must be loopback HTTP or HTTPS");
+            }
+            if (!installer.isInstalled()) {
+                throw new IOException("Install the Ubuntu runtime first");
+            }
+            stopLocalProxyLocked();
+            installer.writeResolvConf();
+            File proxyDir = new File(installer.getRootfs(), "root/.quantum-lab");
+            writeBytes(new File(proxyDir, "proxy.mjs"), readAsset("server/proxy.mjs"));
+
+            List<String> cmd = new ArrayList<>();
+            for (String part : LinuxSession.prootPrefix(installer, "/root")) cmd.add(part);
+            cmd.add("/usr/bin/env");
+            cmd.add("-i");
+            cmd.add("HOME=/root");
+            cmd.add("LANG=C.UTF-8");
+            cmd.add("LC_ALL=C.UTF-8");
+            cmd.add("PATH=/root/.npm-global/bin:/root/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin");
+            cmd.add("PROXY_TOKEN=" + token);
+            cmd.add("PROXY_PORT=" + port);
+            cmd.add("PROXY_BASE_URL=" + base);
+            cmd.add("/usr/bin/node");
+            cmd.add("/root/.quantum-lab/proxy.mjs");
+
+            ProcessBuilder builder = new ProcessBuilder(cmd);
+            builder.redirectErrorStream(true);
+            File tmp = installer.getTmpDir();
+            if (tmp.isDirectory()) builder.directory(tmp);
+            LinuxSession.applyProotEnvironment(builder, installer);
+            final Process process = builder.start();
+            localProxyProcess = process;
+            localProxyPort = port;
+            localProxyError = "";
+
+            Thread drain = new Thread(() -> {
+                try (InputStream in = process.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    while (in.read(buffer) != -1) { /* keep output pipe drained */ }
+                } catch (IOException ignored) { }
+            }, "pdl-proxy-log");
+            drain.setDaemon(true);
+            drain.start();
+
+            Thread watcher = new Thread(() -> {
+                int code = -1;
+                try {
+                    code = process.waitFor();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (localProxyProcess == process) {
+                    localProxyProcess = null;
+                    localProxyError = "Proxy exited with code " + code;
+                    emitProxyStatus();
+                }
+            }, "pdl-proxy-exit");
+            watcher.setDaemon(true);
+            watcher.start();
+            emitProxyStatus();
+
+            out.put("ok", true);
+            out.put("running", true);
+            out.put("host", "127.0.0.1");
+            out.put("port", port);
+            return out.toString();
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("running", false);
+                out.put("error", friendly(e));
+            } catch (Exception ignored) { }
+            return out.toString();
+        }
+    }
+
+    public synchronized String stopLocalProxy() {
+        JSONObject out = new JSONObject();
+        try {
+            stopLocalProxyLocked();
+            emitProxyStatus();
+            out.put("ok", true);
+            out.put("running", false);
+            out.put("host", "127.0.0.1");
+            out.put("port", localProxyPort);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", friendly(e));
+            } catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+
+    public synchronized String localProxyStatus() {
+        JSONObject out = new JSONObject();
+        try {
+            Process p = localProxyProcess;
+            boolean alive = p != null && p.isAlive();
+            out.put("ok", true);
+            out.put("running", alive);
+            out.put("host", "127.0.0.1");
+            out.put("port", localProxyPort);
+            if (localProxyError != null && !localProxyError.isEmpty()) {
+                out.put("error", localProxyError);
+            }
+        } catch (Exception e) {
+            try { out.put("ok", false); out.put("running", false); } catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+
+    private void stopLocalProxyLocked() {
+        Process p = localProxyProcess;
+        localProxyProcess = null;
+        if (p != null) terminateProcess(p);
+        localProxyError = "";
+    }
+
+    private void emitProxyStatus() {
+        JSONObject payload = new JSONObject();
+        try {
+            Process p = localProxyProcess;
+            payload.put("running", p != null && p.isAlive());
+            payload.put("host", "127.0.0.1");
+            payload.put("port", localProxyPort);
+            if (localProxyError != null && !localProxyError.isEmpty()) payload.put("error", localProxyError);
+        } catch (Exception ignored) { }
+        sink.emit("proxy-status", payload);
+    }
+
+    private static void terminateProcess(Process process) {
+        if (process == null) return;
+        try { process.destroy(); } catch (Exception ignored) { }
+        long deadline = System.currentTimeMillis() + 1500L;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                process.exitValue();
+                return;
+            } catch (IllegalThreadStateException alive) {
+                try {
+                    Thread.sleep(40L);
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        try { process.destroyForcibly(); } catch (Exception ignored) { }
+    }
+
+    private static boolean isAllowedProxyBaseUrl(String value) {
+        if (value == null || value.length() < 8 || value.length() > 512) return false;
+        for (int i = 0; i < value.length(); i++) {
+            char c = value.charAt(i);
+            if (c == '\0' || c == '\n' || c == '\r' || c == ' ' || c == '\t' || c == '"' || c == '\'') {
+                return false;
+            }
+        }
+        return value.startsWith("http://127.0.0.1")
+                || value.startsWith("http://localhost")
+                || value.startsWith("https://");
+    }
+
+    private byte[] readAsset(String assetName) throws IOException {
+        try (InputStream in = context.getAssets().open(assetName)) {
+            ByteArrayOutputStream out = new ByteArrayOutputStream();
+            byte[] buffer = new byte[4096];
+            int read;
+            while ((read = in.read(buffer)) != -1) {
+                if (out.size() + read > 512 * 1024) throw new IOException("Proxy asset is too large");
+                out.write(buffer, 0, read);
+            }
+            return out.toByteArray();
+        }
+    }
+
+    private static void writeBytes(File file, byte[] data) throws IOException {
+        File parent = file.getParentFile();
+        if (parent != null && !parent.isDirectory() && !parent.mkdirs()) {
+            throw new IOException("Could not create proxy directory");
+        }
+        try (FileOutputStream out = new FileOutputStream(file)) {
+            out.write(data);
+        }
     }
 
     public String getDevEnvironmentStatus() {

@@ -50,9 +50,9 @@ public class MobileOptimizationService extends Service {
     public static synchronized void startWork(String reason, Context context) {
         Context app = context == null ? appContext() : context.getApplicationContext();
         if (app == null) return;
-        Intent intent = new Intent(app, MobileOptimizationService.class);
-        dispatchServiceIntent(intent, app);
         sWorkReason = reason;
+        Intent intent = new Intent(app, MobileOptimizationService.class);
+        dispatchStartIntent(intent, app);
     }
 
     /** Stops the foreground service and releases the wake lock. */
@@ -61,14 +61,35 @@ public class MobileOptimizationService extends Service {
         if (app == null) return;
         Intent intent = new Intent(app, MobileOptimizationService.class);
         intent.setAction(ACTION_STOP);
-        dispatchServiceIntent(intent, app);
+        dispatchStopIntent(intent, app);
+        sWorkReason = null;
     }
 
-    private static void dispatchServiceIntent(Intent intent, Context app) {
+    /**
+     * Starting work on Android O+ must use startForegroundService() so the
+     * system expects startForeground() within the grace period.
+     */
+    private static void dispatchStartIntent(Intent intent, Context app) {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             app.startForegroundService(intent);
         } else {
             app.startService(intent);
+        }
+    }
+
+    /**
+     * Stopping must NOT use startForegroundService(): the ACTION_STOP command
+     * only tears the service down and never calls startForeground(), which
+     * would trigger an Android O+ "did not start in time" failure. Use
+     * startService() so the already-running foreground service receives the
+     * stop command; if background restrictions reject that, stopService() still
+     * below runs onDestroy()/onTaskRemoved() cleanup.
+     */
+    private static void dispatchStopIntent(Intent intent, Context app) {
+        try {
+            app.startService(intent);
+        } catch (Exception e) {
+            try { app.stopService(intent); } catch (Exception ignored) { }
         }
     }
 

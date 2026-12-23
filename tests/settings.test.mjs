@@ -29,7 +29,7 @@ test('settings hub is wired into the shell', () => {
 test('all AntiGem-style sections are registered', () => {
   const settings = text('web/settings.js');
   const ids = [
-    'themes', 'appearance', 'servers', 'mcp', 'github', 'adb', 'android-automation',
+    'themes', 'appearance', 'servers', 'proxy', 'mcp', 'github', 'adb', 'android-automation',
     'agents', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page',
     'plugins', 'slash', 'skills', 'terminal', 'commands', 'diagnostics',
     'backups', 'data-protection', 'jarvis', 'termux', 'termux-api', 'x11', 'rea',

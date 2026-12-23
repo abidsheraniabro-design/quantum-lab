@@ -461,6 +461,64 @@
     `;
   }
 
+  function sectionProxy() {
+    const st = (() => { try { return window.PDLProxy?.getState?.() || {}; } catch { return {}; } })();
+    const running = !!st.running;
+    const starting = !!st.starting;
+    const port = Number(st.port) || 8787;
+    const token = String(st.token || '');
+    const error = String(st.error || '');
+    return `
+      <p class="set-lede">Run the local OpenAI-compatible proxy (server/proxy.mjs) on 127.0.0.1 with the bundled Ubuntu/PRoot Node runtime. Every request must send the vault token.</p>
+      ${card('Local proxy status', `
+        <div class="kv"><span>Status</span><span id="proxyStatusText">${starting ? 'Starting…' : running ? 'Running' : 'Stopped'}</span></div>
+        <div class="kv"><span>Port</span><span id="proxyEndpointText">127.0.0.1:${esc(port)}</span></div>
+        <p class="set-hint" id="proxyEndpointHint">POST http://127.0.0.1:${esc(port)}/v1/chat/completions · Authorization: Bearer &lt;token&gt;</p>
+        ${field('Proxy port', `<input id="proxyPortInput" type="number" min="1024" max="65535" value="${esc(port)}" autocomplete="off" />`, 'Loopback only. Default 8787')}
+        <div class="set-field">
+          <label>Bearer token (encrypted vault)</label>
+          <code id="proxyTokenText" style="display:block;word-break:break-all;font-family:var(--mono);font-size:10.5px;line-height:1.5">${esc(token || 'Generating…')}</code>
+        </div>
+        <p class="set-hint" id="proxyErrorText">${esc(error)}</p>
+        <div class="set-actions">
+          <button type="button" class="btn primary sm" data-set-action="proxy-start" ${running || starting ? 'disabled' : ''}>Start proxy</button>
+          <button type="button" class="btn ghost sm" data-set-action="proxy-stop" ${running ? '' : 'disabled'}>Stop proxy</button>
+          <button type="button" class="btn ghost sm" data-set-action="proxy-copy-token">Copy token</button>
+          <button type="button" class="btn ghost sm" data-set-action="proxy-regenerate-token" ${running ? 'disabled' : ''}>Rotate token</button>
+          <button type="button" class="btn ghost sm" data-set-action="proxy-save-port">Save port</button>
+        </div>
+      `)}
+      ${card('Approval & security', `
+        ${note('Starting prompts for native approval. The server binds 127.0.0.1 only, compares Bearer tokens in constant time (missing/wrong token → 401) and rate-limits requests (30 per 60s per token by default).')}
+        <p class="set-hint">A random 64-character hex token is generated into PDLVault under <code>proxy.token</code> on first start. Starting requires the bundled Ubuntu runtime to be installed.</p>
+      `)}
+    `;
+  }
+
+  function syncProxyUi() {
+    const status = $('#proxyStatusText');
+    if (!status) return;
+    const st = (() => { try { return window.PDLProxy?.getState?.() || {}; } catch { return {}; } })();
+    const port = Number(st.port) || 8787;
+    status.textContent = st.starting ? 'Starting…' : st.running ? 'Running' : 'Stopped';
+    const ep = $('#proxyEndpointText');
+    if (ep) ep.textContent = `127.0.0.1:${port}`;
+    const hint = $('#proxyEndpointHint');
+    if (hint) hint.textContent = `POST http://127.0.0.1:${port}/v1/chat/completions · Authorization: Bearer <token>`;
+    const token = $('#proxyTokenText');
+    if (token) token.textContent = st.token || 'Generating…';
+    const err = $('#proxyErrorText');
+    if (err) err.textContent = st.error || '';
+    const input = $('#proxyPortInput');
+    if (input && document.activeElement !== input) input.value = String(port);
+    const start = $('[data-set-action="proxy-start"]');
+    if (start) start.disabled = !!st.running || !!st.starting;
+    const stop = $('[data-set-action="proxy-stop"]');
+    if (stop) stop.disabled = !st.running;
+    const rotate = $('[data-set-action="proxy-regenerate-token"]');
+    if (rotate) rotate.disabled = !!st.running;
+  }
+
   function sectionMcp() {
     const servers = prefs.mcpServers || [];
     return `
@@ -979,7 +1037,7 @@
 
   function sectionChangelog() {
     const entries = [
-      ['1.5.5', 'NEW', 'Mobile optimization proxy', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow when the mobile keyboard resizes the viewport.'],
+      ['1.5.5', 'NEW', 'Mobile optimization, local proxy & failover', 'Android foreground service with PARTIAL_WAKE_LOCK during long CLI/Gradle runs, CliBridge session wake-lock wiring, agent-working notifications from web/agents.js via window.PDNative.notifyAgentWorking, and visualViewport-driven terminal reflow. Local OpenAI-compatible loopback proxy wired into Settings with vault token, native approval, running banner and stop button. Provider failover tests fixed and included in npm test; opencode.json import/export available in Settings.'],
       ['1.5.4', 'NEW', 'In-app APK self-update', 'Updater state machine wired to the app shell, Settings, and native AppUpdater bridge with SHA-256 checksum + signing-certificate verification, PackageInstaller in-place install (Android 10+), FileProvider fallback (pre-Android 10), and actionable key-mismatch guidance.'],
       ['1.5.3', 'NEW', 'Persistent CLI bridge', 'Long-lived stdio CLI bridge with line-delimited JSON, Claude stream-json adapter, native first-use approval, PRoot CliBridge wiring, and safe harness fallback.'],
       ['1.5.2', 'NEW', 'Agent-driven browser control', 'Browser agent is wired into the app shell, service worker, and Android WebView bridge with native approval dialogs, blocked dangerous URL schemes, and a visible Stop banner.'],
@@ -1054,6 +1112,7 @@
     { id: 'appearance', title: 'Appearance', subtitle: 'Chat text size, layout and motion', icon: 'layers', group: 'Experience', render: sectionAppearance, badge: () => `${Math.round(prefs.appearance.chatScale * 100)}%` },
 
     { id: 'servers', title: 'Servers & Connectivity', subtitle: 'Bundled runtime and WebSocket bridge', icon: 'cloud', group: 'Connectivity', render: sectionServers, badge: () => prefs.servers.mode === 'server' ? 'WebSocket' : 'This phone' },
+    { id: 'proxy', title: 'Local Proxy', subtitle: 'OpenAI-compatible loopback proxy and token', icon: 'cloud', group: 'Connectivity', render: sectionProxy, badge: () => { try { return window.PDLProxy?.getState?.().running ? 'Running' : 'Stopped'; } catch { return 'Stopped'; } } },
     { id: 'mcp', title: 'MCP Servers', subtitle: 'Model Context Protocol tools & integrations', icon: 'database', group: 'Connectivity', render: sectionMcp, badge: () => `${prefs.mcpServers.length} servers` },
     { id: 'github', title: 'GitHub', subtitle: 'Sign in, repositories and git credentials', icon: 'github', group: 'Connectivity', render: sectionGitHub, badge: () => { try { return window.PDLGitHub?.getCachedUser?.()?.login || 'Signed out'; } catch { return 'Signed out'; } } },
     { id: 'adb', title: 'ADB Connect', subtitle: 'Wireless debugging over adb', icon: 'terminal', group: 'Connectivity', render: sectionAdb, badge: () => 'Unavailable' },
@@ -1092,7 +1151,7 @@
   const SECTION_MAP = Object.fromEntries(SECTIONS.map((s) => [s.id, s]));
   const GROUPS = [
     ['Experience', ['themes', 'appearance']],
-    ['Connectivity', ['servers', 'mcp', 'github', 'adb', 'android-automation']],
+    ['Connectivity', ['servers', 'proxy', 'mcp', 'github', 'adb', 'android-automation']],
     ['Agents & models', ['agents', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page']],
     ['Tools & runtime', ['plugins', 'slash', 'skills', 'terminal', 'commands', 'diagnostics']],
     ['Data & privacy', ['backups', 'data-protection', 'opencode-config']],
@@ -1246,6 +1305,11 @@
       case 'test-backend': await testBackend(); break;
       case 'generate-token': generateToken(); break;
       case 'install-linux': linuxAction('install'); break;
+      case 'proxy-start': await proxyAction('start'); break;
+      case 'proxy-stop': await proxyAction('stop'); break;
+      case 'proxy-copy-token': await proxyAction('copy'); break;
+      case 'proxy-regenerate-token': await proxyAction('rotate'); break;
+      case 'proxy-save-port': await proxyAction('port'); break;
       case 'start-linux': linuxAction('start'); break;
       case 'stop-linux': linuxAction('stop'); break;
       case 'refresh-linux': linuxAction('refresh'); break;
@@ -1284,6 +1348,24 @@
       case 'clear-net': netLog.length = 0; renderNetlog(); break;
       default: break;
     }
+  }
+
+  async function proxyAction(kind) {
+    const proxy = window.PDLProxy;
+    if (!proxy) { notify('Local proxy is unavailable in this build'); return; }
+    try {
+      if (kind === 'start') { await proxy.start(); notify('Local proxy started'); }
+      else if (kind === 'stop') { await proxy.stop(); notify('Local proxy stopped'); }
+      else if (kind === 'copy') { await proxy.copyToken(); notify('Proxy token copied'); }
+      else if (kind === 'rotate') { await proxy.regenerateToken(); notify('Proxy token rotated'); }
+      else if (kind === 'port') {
+        const port = proxy.setPort($('#proxyPortInput')?.value);
+        notify(`Proxy port set to ${port}`);
+      }
+    } catch (err) {
+      notify(err?.message || 'Proxy action failed');
+    }
+    syncProxyUi();
   }
 
   async function installDevTool(toolId) {
@@ -1974,6 +2056,14 @@
       }));
     }
 
+    if (id === 'proxy') {
+      syncProxyUi();
+      const ensuring = window.PDLProxy?.ensureToken?.();
+      if (ensuring && typeof ensuring.then === 'function') {
+        ensuring.then(() => syncProxyUi()).catch(() => syncProxyUi());
+      }
+    }
+
     if (id === 'mcp') {
       $$('[data-mcp-preset]', body).forEach((btn) => btn.addEventListener('click', () => {
         const preset = MCP_PRESETS[btn.dataset.mcpPreset];
@@ -2137,6 +2227,8 @@
     if (mq.addEventListener) mq.addEventListener('change', onChange);
     else if (mq.addListener) mq.addListener(onChange);
   } catch { /* ignore */ }
+
+  window.addEventListener('pdl:proxy-status', () => syncProxyUi());
 
   window.addEventListener('pdl:assistant-complete', (event) => {
     const text = event.detail?.text || '';

@@ -2,11 +2,20 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## What is shipped (v1.5.5)
+## Current branch status (v1.5.5 — unreleased)
+
+> v1.5.5 is in progress on the `fix/v1.5.5-mobile-optimization-proxy` branch. It is not tagged or released yet; this section records what is implemented and verified in the repo and tests, not a shipped-release claim.
+
+### Mobile optimization, local proxy & provider failover (v1.5.5)
+- **Mobile optimization (implemented)** — `MobileOptimizationService.java` uses a foreground notification and `PARTIAL_WAKE_LOCK` for long operations. `LinuxManager` starts/stops it around streaming shell commands and argv runs, and `CliBridge.java` now starts it when a long-lived CLI session spawns and calls `refreshMobileOptimization()` to release it when the last session stops/exits. `web/agents.js` drives `PDNative.notifyAgentWorking`, whose `NotificationChannel` creation is guarded by `Build.VERSION.SDK_INT >= Build.VERSION_CODES.O`; `MobileOptimizationService.stopWork()` sends `ACTION_STOP` with `startService()` rather than `startForegroundService()` so Android O+ does not demand `startForeground()` for a stop-only command. `web/terminal.js` refits the terminal on `visualViewport` resize.
+- **Local OpenAI-compatible proxy (implemented)** — `server/proxy.mjs` (loopback `127.0.0.1` only, constant-time Bearer-token auth, rate limiting) is wired into the app through `web/proxy.js`, a Settings → Local Proxy section (`web/settings.js`) showing status, port, token, copy/rotate/start/stop controls, and a running banner with a Stop button in `web/index.html`. `PDLProxy` generates a random 64-hex token into `PDLVault` secret `proxy.token` on first start. `MainActivity.NativeBridge.proxyStart` shows a native `AlertDialog` approval before start; `LinuxManager.startLocalProxy` writes the bundled `server/proxy.mjs` asset into the rootfs and launches it with the bundled PRoot Node using `PROXY_TOKEN` / `PROXY_PORT` / `PROXY_BASE_URL` environment variables. Covered by `tests/proxy.test.mjs`, `tests/proxy-wiring.test.mjs`, and live bad-token → 401 auth checks.
+- **Provider failover tests (fixed)** — `tests/provider-failover.test.mjs` no longer compares VM realm arrays with strict `deepEqual` and uses SSE mocks for DeepSeek's `readSSE` path; all 7 tests pass. The file is now included in `package.json`'s `test` script so `npm test` runs all test files.
+- **opencode.json (implemented)** — Settings → `opencode.json` imports `./opencode.json` (provider chain/models/base URLs and failover order) and exports a config blob; defaults and import/export are implemented in `web/settings.js` and documented in the changelog.
+- **Not verified**: runtime behavior on a real Android device for foreground service/wake lock/notifications/keyboard reflow, CliBridge wake-service lifecycle, proxy start/stop/native approval/banner under the bundled PRoot Node runtime, real Claude/Codex/OpenCode/Gemini CLI harness execution, browser-agent WebView control, and in-app self-update installation. CI runs Java compilation plus JS/static wiring tests only.
 
 ### Persistent CLI bridge (v1.5.3)
-- **Long-lived stdio bridge** — `server/cli-bridge.mjs` keeps one persistent child process per CLI (`claude`, `codex`, `opencode`, `gemini`) with `shell:false`, stdio pipes, newline-delimited JSON framing, request ids, `AbortController` timeouts, tool approval decisions, crash detection, malformed-line recovery, and clean shutdown.
-- **Protocol adapters** — `server/cli-adapter.mjs` builds safe argv (no shell) and normalizes output. Claude uses its verified `--print --input-format=stream-json --output-format=stream-json --verbose` mode. Codex (`exec --json`) and OpenCode (`run --format json`) are verified against `--help` and documented as per-prompt because no verified stdio server mode is wired; Gemini (`-p`) is marked **unverified** because its binary was unavailable during development. `agy` and `dsh` are intentionally not wrapped.
+- **Long-lived stdio bridge** — `server/cli-bridge.mjs` implements a persistent child process bridge with `shell:false`, stdio pipes, newline-delimited JSON framing, request ids, `AbortController` timeouts, tool approval decisions, crash detection, malformed-line recovery, and clean shutdown. In the wired Android `CliBridge.java` path, the persistent long-lived child is implemented for Claude; Codex, OpenCode, and Gemini use their per-prompt CLI adapters, and long-lived persistent sessions for them are planned.
+- **Protocol adapters** — `server/cli-adapter.mjs` builds safe argv (no shell) and normalizes output. Claude uses its verified `--print --input-format=stream-json --output-format=stream-json --verbose` mode and is the only CLI with the persistent long-lived path wired. Codex (`exec --json`) and OpenCode (`run --format json`) are verified against `--help` and run per-prompt because no verified stdio server mode is wired; Gemini (`-p`) is marked **unverified** because its binary was unavailable during development. `agy` and `dsh` are intentionally not wrapped.
 - **App wiring** — `web/cli-bridge.js` is loaded by `web/index.html` and cached by `web/sw.js`. `web/terminal.js` forwards native `cli-line` / `cli-exit` events. `MainActivity.NativeBridge` exposes `linuxDiscoverCli`, `linuxConfirmAndStartCli`, `linuxSendCliLine`, and `linuxStopCli`, delegating to the new `CliBridge.java`, which runs the bridge inside the Ubuntu/PRoot runtime.
 - **First-use approval** — a native Android `AlertDialog` shows the CLI binary path and version before a persistent process starts. Mutating tool calls also require approval.
 - **Safe fallback** — when the bridge is unavailable or unsupported for a CLI, `web/providers.js` falls back to the existing argv harness path (shell-free since v1.5.1).
@@ -16,7 +25,7 @@ An AI-powered software development laboratory for Android — streaming AI chat,
 ### In-app APK self-update (v1.5.4)
 - **State machine** — `web/updater.js` discovers releases, compares semver, parses `SHA256SUMS.txt`, verifies the APK checksum and signing certificate, and falls back to the release page in a browser when the Android bridge is unavailable.
 - **Native bridge** — `MainActivity.NativeBridge` exposes `updaterCheck`, `updaterDownload`, and `updaterVerifyAndInstall`, delegating to `AppUpdater.java`. Stage 1 downloads and verifies; stage 2 installs in place via `PackageInstaller.Session` on Android 10+, or via a `FileProvider` fallback on Android 8/9 and older.
-- **Signing-key check** — `PDL_KEYSTORE_BASE64` is set in CI secrets, and the v1.5.2, v1.5.3, and v1.5.4 APKs were verified to share the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`. `android.yml` now pins that certificate so a rotated key fails CI, guaranteeing the v1.5.5 build uses the same key for in-place updates. Self-update therefore works in-place.
+- **Signing-key check** — `PDL_KEYSTORE_BASE64` is set in CI secrets, and the v1.5.2, v1.5.3, and v1.5.4 APKs were verified to share the same V2 signer SHA-256 certificate `109bba41d52e05decd46177eb5818b4a6f0c5674b9819ec92502dc74fbb7831e`. `android.yml` pins that certificate so a rotated key fails CI; it does not by itself prove an in-place update. Real-device in-place self-update remains unverified.
 - **Actionable key mismatch** — a signing-key mismatch tells the user to uninstall because the signing key differs, after backing up/exporting data, and install the release APK manually.
 - **Not verified**: real-device self-update installation (requires a phone with Android 10+ and the install-unknown-apps setting).
 
@@ -75,7 +84,7 @@ PDL_TERM_TOKEN="$(openssl rand -hex 16)" node server/terminal-server.mjs
 - **Extensions Marketplace (`web/marketplace.js`)**: Installable functional plugins, service connectors, AI skill prompt packs, and local extension publisher.
 
 ### 7. Settings & Preferences (AntiGem-style)
-- **New settings hub (`web/settings.js`)**: opened from the gear, the drawer, or Profile → Settings & Preferences. 30 sections grouped like AntiGem, with live status badges and local persistence in `pdl.prefs.v1`.
+- **New settings hub (`web/settings.js`)**: opened from the gear, the drawer, or Profile → Settings & Preferences. 31 sections grouped like AntiGem (including the v1.5.5 Local Proxy and opencode.json sections), with live status badges and local persistence in `pdl.prefs.v1`.
 - **Themes & appearance**: Auto/Light/Dark modes, the full 25-palette gallery, chat text scaling from 75–160% with presets and live preview, code wrapping, compact chat, reduce-motion and header-icon toggles.
 - **Connectivity & agents**: WebSocket bridge URL/token with a real auth probe, MCP server registry with reachability checks, GitHub account status, agent enable/disable and global instructions, Antigravity/Claude/OpenCode provider pages.
 - **Tools & runtime**: terminal font/cursor/scrollback/palette controls applied to the live xterm, bundled Ubuntu install/start/stop controls, custom slash commands expanded in chat, permission presets and allow/deny/ask rules enforced on AI Run buttons, and a network inspector plus floating HUD.
@@ -94,6 +103,7 @@ PDL_TERM_TOKEN="$(openssl rand -hex 16)" node server/terminal-server.mjs
 
 ```bash
 for f in web/*.js; do node --check "$f"; done
+npm test                             # all node test files (includes failover, proxy wiring, mobile optimization)
 node tests/core.test.mjs
 node tests/terminal-server.test.mjs   # starts a real backend on a private port
 node --test tests/native-bundle.test.mjs  # checks the bundled PRoot/Ubuntu assets
