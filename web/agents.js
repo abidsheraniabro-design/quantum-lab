@@ -43,6 +43,7 @@
 
   const MODES = [
     { id: 'all', label: 'All Agents' },
+    { id: 'leader', label: 'Leader (Turbo)' },
     { id: 'architect', label: 'Architect' },
     { id: 'developer', label: 'Developer' },
     { id: 'debugger', label: 'Debugging' },
@@ -139,6 +140,7 @@
       case 'review': picked = ['tester']; break;
       case 'all':
       case 'autonomous':
+      case 'leader':
       default:
         picked = ['architect', 'developer', 'debugger', 'tester'];
     }
@@ -206,14 +208,14 @@
     const routing = window.PDLProviders.loadAgentRouting();
     const assigned = routing[agentId] || {};
     const primary = window.PDLProviders.getProviderState(assigned.provider);
-    if (primary && primary.connected) {
+    if (primary && primary.connected && window.PDLProviders.isEnabled?.(primary.id) !== false) {
       return { providerId: primary.id, model: assigned.model || primary.models[0]?.id };
     }
     // Fallback to any connected provider
     const fallbackIds = [...(routing.fallbackOrder || []), ...window.PDLProviders.PROVIDERS.map((p) => p.id)];
     for (const pid of fallbackIds) {
       const st = window.PDLProviders.getProviderState(pid);
-      if (st && st.connected) {
+      if (st && st.connected && window.PDLProviders.isEnabled?.(pid) !== false) {
         return { providerId: st.id, model: st.customModel || st.models[0]?.id };
       }
     }
@@ -223,6 +225,76 @@
   function getSkillsPromptForAgent(agentId) {
     if (!window.PDLMarketplace || typeof window.PDLMarketplace.getAgentSkillsPrompt !== 'function') return '';
     return window.PDLMarketplace.getAgentSkillsPrompt(agentId);
+  }
+
+  // Team Leader: parses the leader's JSON plan into per-agent assignments.
+  function parseLeaderPlan(text) {
+    const raw = String(text || '');
+    const match = raw.match(/\{[\s\S]*\}/);
+    if (!match) return { tasks: {}, summary: '' };
+    try {
+      const parsed = JSON.parse(match[0]);
+      const tasks = {};
+      for (const agent of AGENTS) {
+        const value = parsed?.tasks?.[agent.id];
+        if (typeof value === 'string' && value.trim()) tasks[agent.id] = value.trim();
+      }
+      return { tasks, summary: String(parsed?.summary || '').trim().slice(0, 500) };
+    } catch {
+      return { tasks: {}, summary: '' };
+    }
+  }
+
+  async function planWithLeader({ projectId, userText, sequence }) {
+    const target = resolveProviderForAgent('architect') || resolveProviderForAgent('developer');
+    if (!target) return { tasks: {}, summary: '' };
+    const roster = sequence
+      .map((id) => AGENTS.find((a) => a.id === id))
+      .filter(Boolean)
+      .map((a) => `- ${a.id} (${a.name}): ${a.role}`)
+      .join('\n');
+    const ctx = await buildProjectContext(projectId);
+    const res = await window.PDLProviders.complete({
+      providerId: target.providerId,
+      model: target.model,
+      system:
+        'You are the Team Leader in Quantum Lab, coordinating a team of AI agents. Reply with ONLY a JSON object: {"summary":"one line plan","tasks":{"architect":"...","developer":"...","debugger":"...","tester":"..."}}. Give each agent a focused, non-overlapping task. Omit agents that are not needed. No code fences.',
+      messages: [{
+        role: 'user',
+        content: `User request:\n${userText}\n\nTeam:\n${roster}\n\nProject context:\n${ctx}`
+      }],
+      maxTokens: 700,
+      temperature: 0.2
+    });
+    return parseLeaderPlan(res?.text);
+  }
+
+  async function leaderSummary(projectId) {
+    const target = resolveProviderForAgent('architect') || resolveProviderForAgent('developer');
+    if (!target) return;
+    const thread = loadThread(projectId)
+      .slice(-12)
+      .map((m) => `${m.author}: ${String(m.text || '').slice(0, 900)}`)
+      .join('\n\n');
+    const res = await window.PDLProviders.complete({
+      providerId: target.providerId,
+      model: target.model,
+      system:
+        'You are the Team Leader. Summarize the team results for the user in a few short bullets: what was done, what failed or is left, and the next step. Be honest about failures. Do not invent work that is not in the conversation.',
+      messages: [{ role: 'user', content: `Team conversation:\n${thread}` }],
+      maxTokens: 500,
+      temperature: 0.2
+    });
+    const updated = loadThread(projectId);
+    updated.push({
+      id: 'm_' + Date.now().toString(36) + '_leader',
+      role: 'agent',
+      agentId: 'leader',
+      author: 'Team Leader',
+      text: String(res?.text || '').trim(),
+      at: Date.now()
+    });
+    saveThread(projectId, updated);
   }
 
   async function runTurn({ projectId, mode = 'all', userText, extraContext = '' }) {
@@ -254,6 +326,25 @@
     const sequence = selectAgentsForTurn(mode, cleanPrompt);
     const maxRounds = mode === 'autonomous' ? 2 : 1;
 
+    let leaderPlan = null;
+    if (mode === 'leader') {
+      try {
+        leaderPlan = await planWithLeader({ projectId, userText: cleanPrompt, sequence });
+      } catch { leaderPlan = null; }
+      if (leaderPlan && (leaderPlan.summary || Object.keys(leaderPlan.tasks || {}).length)) {
+        const plannedThread = loadThread(projectId);
+        plannedThread.push({
+          id: 'm_' + Date.now().toString(36) + '_plan',
+          role: 'agent',
+          agentId: 'leader',
+          author: 'Team Leader',
+          text: `Plan: ${leaderPlan.summary || 'Divide and execute'}\n${Object.entries(leaderPlan.tasks || {}).map(([id, task]) => `- ${id}: ${task}`).join('\n')}`,
+          at: Date.now()
+        });
+        saveThread(projectId, plannedThread);
+      }
+    }
+
     try {
       for (let round = 0; round < maxRounds; round += 1) {
         for (const agentId of sequence) {
@@ -282,13 +373,16 @@
             agent.systemPrompt,
             toolNote,
             skillsExtra,
+            window.PDLMemory?.buildContext?.() || '',
             'Shared Project Context:\n' + projectCtx,
             extraContext ? 'Additional Context:\n' + extraContext : ''
           ].filter(Boolean).join('\n\n');
 
-          const roundPrompt = round === 0
+          const assignment = leaderPlan?.tasks?.[agentId];
+          const assignmentLine = assignment ? `Team Leader assigned you: ${assignment}\n\n` : '';
+          const roundPrompt = assignmentLine + (round === 0
             ? `Recent shared conversation:\n${recentHistory}\n\nRespond as ${agent.name}. Coordinate with the other agents and build directly on their work.`
-            : `Autonomous verification pass #${round + 1}. Review the latest code & conversation:\n${recentHistory}\n\nConfirm if everything is complete or fix any remaining issue.`;
+            : `Autonomous verification pass #${round + 1}. Review the latest code & conversation:\n${recentHistory}\n\nConfirm if everything is complete or fix any remaining issue.`);
 
           const messages = [{ role: 'user', content: roundPrompt }];
           const collectedText = [];
@@ -388,6 +482,9 @@
           emit();
         }
       }
+      if (mode === 'leader') {
+        try { await leaderSummary(projectId); } catch { /* leader summary is best-effort */ }
+      }
     } finally {
       Object.keys(runtime.agentStatuses).forEach((k) => { runtime.agentStatuses[k] = 'idle'; });
       runtime.busy = false;
@@ -462,6 +559,7 @@
     loadTasks,
     saveTasks,
     runTurn,
+    parseLeaderPlan,
     applyProposal,
     rejectProposal,
     parseFileProposals,

@@ -549,6 +549,25 @@
     return window.PDLVault.hasSecret(secretKeyName(providerId));
   }
 
+  /* ---------------- model account options ---------------- */
+
+  function isEnabled(providerId) {
+    const cfg = loadConfigs()[providerId] || {};
+    return cfg.enabled !== false;
+  }
+
+  function setEnabled(providerId, enabled) {
+    return saveConfig(providerId, { enabled: !!enabled });
+  }
+
+  async function signOutProvider(providerId) {
+    try {
+      await window.PDLVault.deleteSecret(secretKeyName(providerId));
+    } catch { /* ignore */ }
+    saveConfig(providerId, { connected: false, lastError: '' });
+    return true;
+  }
+
   /* ---------------- chat model choice ---------------- */
 
   function getChatModel() {
@@ -569,9 +588,9 @@
     const saved = getChatModel();
     if (saved) {
       const st = getProviderState(saved.providerId);
-      if (st && st.connected) return saved;
+      if (st && st.connected && isEnabled(saved.providerId)) return saved;
     }
-    const connected = await getConnectedProviders();
+    const connected = (await getConnectedProviders()).filter((p) => isEnabled(p.id));
     if (!connected.length) return null;
     const preferred = connected.find((p) => p.tier === 'free') || connected[0];
     const meta = getProviderMeta(preferred.id);
@@ -1600,6 +1619,9 @@
     setApiKey,
     getApiKey,
     hasApiKey,
+    isEnabled,
+    setEnabled,
+    signOutProvider,
     testConnection,
     listModels,
     complete,

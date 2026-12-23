@@ -440,6 +440,7 @@
           <span class="ai-meta">${esc(timeLabel(message.at))}${stopped ? ' · stopped' : ''}</span>
           <span class="ai-actions">
             ${hasText ? `<button type="button" class="ai-mini" data-copy-msg="${esc(message.id)}">Copy</button>` : ''}
+            ${hasText ? `<button type="button" class="ai-mini" data-remember-msg="${esc(message.id)}">Remember</button>` : ''}
             ${isLast && !runtime.busy && !message.streaming && message.kind !== 'terminal' ? `<button type="button" class="ai-mini" data-regen="${esc(message.id)}">Regenerate</button>` : ''}
           </span>
         </div>
@@ -576,6 +577,7 @@
       toolNote,
       ...modeInstructions,
       window.PDLSettings?.contextPrompt?.() || '',
+      window.PDLMemory?.buildContext?.() || '',
       contextBlock ? `\nProject context follows.\n\n${contextBlock}` : ''
     ].filter(Boolean).join('\n\n');
   }
@@ -876,6 +878,10 @@
     if (stopped && !assistant.text && !assistant.reasoning) {
       assistant.error = 'Generation stopped before any text arrived.';
     }
+    if (!assistant.error && !stopped && assistant.text) {
+      const lastUser = [...session.messages].reverse().find((m) => m.role === 'user');
+      window.PDLMemory?.captureChatTurn?.(lastUser?.text || '', assistant.text);
+    }
     touch(session);
     runtime.busy = false;
     runtime.abort = null;
@@ -946,6 +952,11 @@
             <span class="picker-dot ok"></span>
             <strong>${esc(provider.name)}</strong>
             <span class="picker-tier">${esc(provider.tierLabel)}</span>
+            <span style="margin-left:auto;display:flex;gap:4px">
+              <button type="button" class="ai-mini" data-prov-toggle="${esc(provider.id)}">${window.PDLProviders.isEnabled?.(provider.id) !== false ? 'On' : 'Off'}</button>
+              <button type="button" class="ai-mini" data-prov-signout="${esc(provider.id)}">Log out</button>
+              <button type="button" class="ai-mini" data-prov-switch="${esc(provider.id)}">Switch</button>
+            </span>
           </div>
           <div class="picker-models">
             ${models.map((model) => `
@@ -986,6 +997,28 @@
     body.onclick = async (event) => {
       if (event.target.closest('[data-open-harnesses]')) {
         window.QLHarnesses?.openHarnessesSheet?.();
+        return;
+      }
+      const provToggle = event.target.closest('[data-prov-toggle]');
+      if (provToggle) {
+        const id = provToggle.dataset.provToggle;
+        window.PDLProviders.setEnabled(id, window.PDLProviders.isEnabled(id) === false);
+        openModelPicker();
+        return;
+      }
+      const provOut = event.target.closest('[data-prov-signout]');
+      if (provOut) {
+        await window.PDLProviders.signOutProvider(provOut.dataset.provSignout);
+        toast('Signed out');
+        openModelPicker();
+        return;
+      }
+      const provSwitch = event.target.closest('[data-prov-switch]');
+      if (provSwitch) {
+        await window.PDLProviders.signOutProvider(provSwitch.dataset.provSwitch);
+        closeSheet();
+        window.PDLStudios.openProviderSheet(provSwitch.dataset.provSwitch);
+        toast('Sign in with the other account');
         return;
       }
       const pick = event.target.closest('[data-pick-model]');
@@ -1431,6 +1464,15 @@
       }
       const regen = event.target.closest('[data-regen]');
       if (regen) { regenerate(regen.dataset.regen); return; }
+      const remember = event.target.closest('[data-remember-msg]');
+      if (remember) {
+        const session = active();
+        const message = session?.messages.find((m) => m.id === remember.dataset.rememberMsg);
+        if (!message?.text) return;
+        window.PDLMemory?.addEntry?.(message.text, { source: 'chat' });
+        toast('Saved to memory');
+        return;
+      }
       const setup = event.target.closest('[data-setup-cli]');
       if (setup) {
         const cliId = setup.dataset.setupCli;

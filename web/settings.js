@@ -835,6 +835,67 @@
     `;
   }
 
+  function sectionMemory() {
+    const mem = window.PDLMemory;
+    const entries = mem?.list?.() || [];
+    const auto = mem?.isAutoCapture?.() ?? true;
+    return `
+      <p class="set-lede">The AI carries these memories into every chat and agent run, so old chats stay useful.</p>
+      ${card('Add a memory', `
+        <div class="field"><label for="memAddInput">Remember this</label><input id="memAddInput" placeholder="e.g. My app id is com.abid.notes and releases use the pinned signing key" autocomplete="off" /></div>
+        <button type="button" class="btn primary sm" data-set-action="memory-add">Save memory</button>
+      `)}
+      ${card('Capture', `
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Auto-capture chat summaries</strong><small>After each reply, save a short summary of the turn</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="memory-toggle">${auto ? 'Turn off' : 'Turn on'}</button>
+        </div>
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Saved memories</strong><small>${entries.length} stored</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="memory-clear">Clear all</button>
+        </div>
+      `)}
+      ${card('Remembered', entries.length ? entries.slice().reverse().map((e) => `
+        <div class="set-list-item">
+          <span class="settings-row-main">
+            <strong>${esc(e.text.slice(0, 140))}</strong>
+            <small>${esc(e.source || 'manual')} · ${new Date(e.at).toLocaleString()}</small>
+          </span>
+          <button type="button" class="btn ghost sm" data-set-action="memory-delete" data-memory-id="${esc(e.id)}">Delete</button>
+        </div>`).join('') : '<p class="set-hint">Nothing saved yet. Memories can also be saved from any AI reply with the Remember button.</p>')}
+    `;
+  }
+
+  function sectionModelAccounts() {
+    const providers = window.PDLProviders?.PROVIDERS || [];
+    const chatModel = window.PDLProviders?.getChatModel?.() || null;
+    const rows = providers.map((p) => {
+      const st = window.PDLProviders?.getProviderState?.(p.id);
+      const connected = !!st?.connected;
+      const enabled = window.PDLProviders?.isEnabled?.(p.id) !== false;
+      const model = chatModel && chatModel.providerId === p.id ? chatModel.model : '';
+      return `
+        <div class="set-list-item">
+          <span class="settings-row-main">
+            <strong>${esc(p.name)}</strong>
+            <small>${connected ? 'Signed in' : 'Signed out'} · ${enabled ? 'On' : 'Off'}${model ? ` · ${esc(model)}` : ''}</small>
+          </span>
+          <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="btn ghost sm" data-set-action="provider-toggle" data-provider="${esc(p.id)}">${enabled ? 'Turn off' : 'Turn on'}</button>
+            ${connected
+              ? `<button type="button" class="btn ghost sm" data-set-action="provider-signout" data-provider="${esc(p.id)}">Log out</button>
+                 <button type="button" class="btn ghost sm" data-set-action="provider-switch" data-provider="${esc(p.id)}">Switch account</button>`
+              : `<button type="button" class="btn primary sm" data-set-action="provider-signin" data-provider="${esc(p.id)}">Sign in</button>`}
+          </span>
+        </div>`;
+    }).join('');
+    return `
+      <p class="set-lede">Turn each ready-to-use model on or off, log in or out, or switch accounts.</p>
+      ${card('Models & accounts', rows || '<p class="set-hint">No providers available.</p>')}
+      ${note('Turned-off providers stay configured but are skipped when picking a chat target. Logging out removes the saved API key from this device.')}
+    `;
+  }
+
   function engineSection({ title, lede, providerId, cliProviderId, harness = false, memory = false }) {
     const ps = providerStatus(providerId);
     const cli = cliProviderId ? providerStatus(cliProviderId) : null;
@@ -1140,6 +1201,8 @@
 
     { id: 'agents', title: 'Agents', subtitle: 'Run one agent engine or several', icon: 'agents', group: 'Agents & models', render: sectionAgents, badge: () => `${Object.values(prefs.agents.enabled).filter(Boolean).length}/4` },
     { id: 'agent-clis', title: 'Agent CLIs', subtitle: 'Install, sign in and check coding CLIs', icon: 'terminal', group: 'Agents & models', render: sectionAgentClis, badge: () => 'In-app setup' },
+    { id: 'memory', title: 'Memory', subtitle: 'What the AI remembers from old chats', icon: 'database', group: 'Agents & models', render: sectionMemory, badge: () => `${window.PDLMemory?.list?.().length || 0} saved` },
+    { id: 'model-accounts', title: 'Models & Accounts', subtitle: 'On/off, login, logout and account switch', icon: 'key', group: 'Agents & models', render: sectionModelAccounts, badge: () => 'Accounts' },
     { id: 'antigravity', title: 'Antigravity', subtitle: 'CLI, MCP, skills and permissions', icon: 'rocket', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity', lede: 'Google DeepMind agent backend. Quantum Lab exposes the Antigravity provider route and real API calls.', providerId: 'antigravity', cliProviderId: 'gemini-cli', harness: true }), badge: () => providerStatus('antigravity').connected ? 'Connected' : 'Not connected' },
     { id: 'agy-cli', title: 'Antigravity CLI', subtitle: 'agy version and install', icon: 'code', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity CLI', lede: 'Run the agy CLI on this device or a server. The CLI binary is not shipped in this APK.', providerId: 'gemini-cli', harness: true }), badge: () => 'No binary' },
     { id: 'claude', title: 'Claude Code', subtitle: 'Account, models, permissions & memory', icon: 'key', group: 'Agents & models', render: () => engineSection({ title: 'Claude Code', lede: 'Configure the Anthropic-compatible Claude route. The provider sheet stores your own key in the vault.', providerId: 'claude-cli', harness: true, memory: true }), badge: () => providerStatus('claude-cli').connected ? 'Connected' : 'Not connected' },
@@ -1340,6 +1403,23 @@
       case 'open-marketplace-skills': window.PDLStudios?.openMarketplaceStudio?.('skills'); break;
       case 'open-github': window.PDLStudios?.openGitHubStudio?.(); break;
       case 'open-harnesses': window.QLHarnesses?.openHarnessesSheet?.(); break;
+      case 'memory-add': {
+        const input = $('#memAddInput');
+        const text = String(input?.value || '').trim();
+        if (!text) { notify('Type something to remember first'); break; }
+        window.PDLMemory?.addEntry?.(text);
+        if (input) input.value = '';
+        notify('Memory saved');
+        render('memory');
+        break;
+      }
+      case 'memory-toggle': window.PDLMemory?.setAutoCapture?.(!window.PDLMemory?.isAutoCapture?.()); render('memory'); break;
+      case 'memory-delete': window.PDLMemory?.removeEntry?.(source?.dataset?.memoryId); render('memory'); break;
+      case 'memory-clear': window.PDLMemory?.clear?.(); render('memory'); break;
+      case 'provider-toggle': window.PDLProviders?.setEnabled?.(source?.dataset?.provider, !window.PDLProviders?.isEnabled?.(source?.dataset?.provider)); render('model-accounts'); break;
+      case 'provider-signout': await window.PDLProviders?.signOutProvider?.(source?.dataset?.provider); notify('Signed out'); render('model-accounts'); break;
+      case 'provider-signin': window.PDLStudios?.openProviderSheet?.(source?.dataset?.provider); break;
+      case 'provider-switch': await window.PDLProviders?.signOutProvider?.(source?.dataset?.provider); window.PDLStudios?.openProviderSheet?.(source?.dataset?.provider); notify('Sign in with the other account'); break;
       case 'open-apk-studio': close(); window.PDLStudios?.openApkStudio?.(); break;
       case 'install-dev-tool': await installDevTool(source?.dataset?.devTool); break;
       case 'choose-apk': $('#installApkFile')?.click(); break;

@@ -7,6 +7,7 @@ const ASSETS = [
   './workspace.css',
   './vault.js',
   './proxy.js',
+  './memory.js',
   './settings.js',
   './updater.js',
   './providers.js',
