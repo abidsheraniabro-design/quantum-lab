@@ -391,7 +391,7 @@
     }
   }
 
-  async function signInHarness(harnessId) {
+  async function signInHarness(harnessId, opts = {}) {
     const meta = HARNESS_META.find((h) => h.id === harnessId);
     if (!meta) return;
 
@@ -405,10 +405,10 @@
       return;
     }
 
-    openAuthRunSheet(meta);
+    openAuthRunSheet(meta, opts);
   }
 
-  function openAuthRunSheet(meta) {
+  function openAuthRunSheet(meta, opts = {}) {
     const gmail = window.PDLGmail?.getAccount?.() || { connected: false };
     window.PDLShell?.openSheet(`${meta.name} · Browser Sign-In`, `
       <p class="lede">${esc(meta.authHint)}</p>
@@ -496,7 +496,11 @@
       window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
       window.dispatchEvent(new CustomEvent('pdl:refresh-profile'));
       setTimeout(() => {
-        if ($('#qlAuthStatus')) openHarnessesSheet();
+        if (typeof opts?.onReady === 'function') {
+          opts.onReady(meta.id);
+        } else if ($('#qlAuthStatus')) {
+          openHarnessesSheet();
+        }
       }, 800);
     };
 
@@ -613,7 +617,7 @@
     })();
   }
 
-  async function signOutHarness(harnessId) {
+  async function signOutHarness(harnessId, { reopen = true } = {}) {
     const meta = HARNESS_META.find((h) => h.id === harnessId);
     if (!meta) return;
     const nat = native();
@@ -622,6 +626,7 @@
       if (harnessId === 'gemini-cli') rmPaths = ['/root/.gemini/oauth_creds.json', '/root/.gemini/google_accounts.json'];
       if (harnessId === 'codex-cli') rmPaths = ['/root/.codex/auth.json'];
       if (harnessId === 'claude-cli') rmPaths = ['/root/.claude/.credentials.json', '/root/.claude.json'];
+      if (harnessId === 'agy-cli') rmPaths = ['/root/.antigravity/oauth_creds.json', '/root/.antigravity/auth.json', '/root/.config/agy/auth.json', '/root/.agy/auth.json'];
       if (rmPaths.length) {
         try { await runArgvChecked(['rm', '-f', ...rmPaths], { timeoutMs: 30000 }); } catch { /* ignore */ }
       }
@@ -630,7 +635,7 @@
     window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
     window.dispatchEvent(new CustomEvent('pdl:refresh-profile'));
     toast(`${meta.name} signed out`);
-    openHarnessesSheet();
+    if (reopen) openHarnessesSheet();
   }
 
   async function startGitHubBrowserAuth() {
@@ -1212,6 +1217,7 @@
     getHarnessStates,
     harnessState,
     HARNESS_STATE_LABEL,
+    getActiveAuthId: () => runtime.activeAuthId,
     installCompleteEnvironment,
     signInHarness,
     signOutHarness,

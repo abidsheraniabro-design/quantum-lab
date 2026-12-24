@@ -63,6 +63,7 @@ public final class CliBridge {
         bins.put("codex-cli", "codex");
         bins.put("opencode-cli", "opencode");
         bins.put("gemini-cli", "gemini");
+        bins.put("agy-cli", "agy");
         CLI_BINS = Collections.unmodifiableMap(bins);
 
         Map<String, String> names = new LinkedHashMap<>();
@@ -70,6 +71,7 @@ public final class CliBridge {
         names.put("codex-cli", "Codex");
         names.put("opencode-cli", "OpenCode");
         names.put("gemini-cli", "Gemini CLI");
+        names.put("agy-cli", "Antigravity");
         CLI_NAMES = Collections.unmodifiableMap(names);
     }
 

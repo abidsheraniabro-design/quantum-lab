@@ -6,7 +6,8 @@
     'claude-cli': { id: 'claude-cli', bin: 'claude', mode: 'claude-stream-json', name: 'Claude Code' },
     'codex-cli': { id: 'codex-cli', bin: 'codex', mode: 'adapter', name: 'Codex' },
     'opencode-cli': { id: 'opencode-cli', bin: 'opencode', mode: 'adapter', name: 'OpenCode' },
-    'gemini-cli': { id: 'gemini-cli', bin: 'gemini', mode: 'adapter', name: 'Gemini CLI' }
+    'gemini-cli': { id: 'gemini-cli', bin: 'gemini', mode: 'adapter', name: 'Gemini CLI' },
+    'agy-cli': { id: 'agy-cli', bin: 'agy', mode: 'adapter', name: 'Antigravity' }
   };
 
   const READ_ONLY_TOOLS = new Set([

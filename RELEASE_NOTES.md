@@ -1,5 +1,26 @@
 # Release notes
 
+## [1.6.2] — 2026-12-24
+
+### Added
+- Unified Accounts Sheet with cards for Antigravity, Claude Code, OpenCode, Codex and DeepSeek: real Ready / Sign in required / Not installed status, real CLI version chips, optional real quota/plan chip, and Sign in / Sign out / Settings actions.
+- Bottom-dock stacked avatars, header and Profile triggers; real `cliAccounts` metadata from Android and `agy` CLI mapping.
+
+### Changed
+- Version bumped to 1.6.2 across app, Android, service worker, docs and tests; service-worker cache includes `accounts.js`.
+
+### Tests
+- Added `tests/accounts-sheet.test.mjs`; full suite 123/123 passing.
+
+## [1.6.1] — 2026-12-24
+
+### Added
+- Context Memory Active Summary card, automatic older-turn compression at 85% context usage keeping the last 6 raw messages, per-message usage/token bars, and a live Working status strip with Send→Stop.
+- Bundled terminal-server auto-start and updater semver/`pickLatestRelease`/`apk-latest` fixes remain covered in the 1.6.x line.
+
+### Tests
+- Expanded chat UI tests; full suite passing at release time.
+
 ## [1.6.0] — 2026-12-24
 
 ### Added

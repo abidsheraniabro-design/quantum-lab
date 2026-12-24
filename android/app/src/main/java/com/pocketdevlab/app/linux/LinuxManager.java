@@ -642,10 +642,123 @@ public final class LinuxManager {
                     || hasNonEmptyFile(rootfs, "root/.antigravity/auth.json")
                     || hasNonEmptyFile(rootfs, "root/.config/agy/auth.json")
                     || hasNonEmptyFile(rootfs, "root/.agy/auth.json"));
+            json.put("cliAccounts", collectCliAccounts(rootfs));
         } catch (Exception e) {
             try { json.put("error", friendly(e)); } catch (Exception ignored) { }
         }
         return json.toString();
+    }
+
+    private static JSONObject collectCliAccounts(File rootfs) {
+        JSONObject out = new JSONObject();
+        try {
+            JSONObject claudeRoot = readSafeJsonFile(new File(rootfs, "root/.claude.json"));
+            JSONObject claudeCreds = readSafeJsonFile(new File(rootfs, "root/.claude/.credentials.json"));
+            JSONObject claudeMeta = new JSONObject();
+            String claudeEmail = firstNonEmpty(
+                    claudeRoot != null && claudeRoot.optJSONObject("oauthAccount") != null
+                            ? claudeRoot.optJSONObject("oauthAccount").optString("emailAddress", "")
+                            : "",
+                    claudeRoot != null ? claudeRoot.optString("email", "") : ""
+            );
+            String claudePlan = firstNonEmpty(
+                    claudeCreds != null && claudeCreds.optJSONObject("claudeAiOauth") != null
+                            ? claudeCreds.optJSONObject("claudeAiOauth").optString("subscriptionType", "")
+                            : "",
+                    claudeRoot != null && claudeRoot.optJSONObject("oauthAccount") != null
+                            ? claudeRoot.optJSONObject("oauthAccount").optString("billingType", "")
+                            : ""
+            );
+            if (!claudeEmail.isEmpty()) claudeMeta.put("email", claudeEmail);
+            if (!claudePlan.isEmpty()) claudeMeta.put("plan", claudePlan);
+            if (claudeMeta.length() > 0) out.put("claude-cli", claudeMeta);
+
+            JSONObject agyMeta = extractDisplayAccount(
+                    readSafeJsonFile(new File(rootfs, "root/.antigravity/auth.json")),
+                    readSafeJsonFile(new File(rootfs, "root/.antigravity/oauth_creds.json")),
+                    readSafeJsonFile(new File(rootfs, "root/.config/agy/auth.json")),
+                    readSafeJsonFile(new File(rootfs, "root/.agy/auth.json"))
+            );
+            if (agyMeta.length() > 0) out.put("agy-cli", agyMeta);
+
+            JSONObject codexMeta = extractDisplayAccount(
+                    readSafeJsonFile(new File(rootfs, "root/.codex/auth.json"))
+            );
+            if (codexMeta.length() > 0) out.put("codex-cli", codexMeta);
+
+            JSONObject opencodeMeta = extractDisplayAccount(
+                    readSafeJsonFile(new File(rootfs, "root/.local/share/opencode/auth.json"))
+            );
+            if (opencodeMeta.length() > 0) out.put("opencode-cli", opencodeMeta);
+
+            JSONObject geminiAcc = readSafeJsonFile(new File(rootfs, "root/.gemini/google_accounts.json"));
+            if (geminiAcc != null) {
+                String active = geminiAcc.optString("active", "").trim();
+                if (!active.isEmpty()) {
+                    JSONObject geminiMeta = new JSONObject();
+                    geminiMeta.put("email", active);
+                    out.put("gemini-cli", geminiMeta);
+                }
+            }
+        } catch (Exception ignored) { }
+        return out;
+    }
+
+    private static JSONObject extractDisplayAccount(JSONObject... sources) throws org.json.JSONException {
+        JSONObject meta = new JSONObject();
+        String email = "";
+        String plan = "";
+        for (JSONObject src : sources) {
+            if (src == null) continue;
+            if (email.isEmpty()) {
+                email = firstNonEmpty(
+                        src.optString("email", ""),
+                        src.optString("account", ""),
+                        src.optString("userEmail", "")
+                );
+            }
+            if (plan.isEmpty()) {
+                plan = firstNonEmpty(
+                        src.optString("plan", ""),
+                        src.optString("plan_type", ""),
+                        src.optString("quota", ""),
+                        src.optString("tier", "")
+                );
+            }
+        }
+        if (!email.isEmpty()) meta.put("email", email);
+        if (!plan.isEmpty()) meta.put("plan", plan);
+        return meta;
+    }
+
+    private static JSONObject readSafeJsonFile(File file) {
+        if (file == null || !file.isFile() || file.length() <= 2 || file.length() > 256 * 1024) {
+            return null;
+        }
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) file.length()];
+            int total = 0;
+            while (total < buf.length) {
+                int r = in.read(buf, total, buf.length - total);
+                if (r < 0) break;
+                total += r;
+            }
+            String text = new String(buf, 0, total, "UTF-8").trim();
+            if (!text.startsWith("{")) return null;
+            return new JSONObject(text);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static String firstNonEmpty(String... values) {
+        for (String v : values) {
+            if (v != null) {
+                String clean = v.trim();
+                if (!clean.isEmpty() && !"null".equalsIgnoreCase(clean)) return clean;
+            }
+        }
+        return "";
     }
 
     private static boolean hasAnyFile(File rootfs, String... relPaths) {

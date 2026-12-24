@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.6.1';
+  const APP_VERSION = '1.6.2';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1038,14 +1038,14 @@
     const statusClass = (state) => state === 'ready' ? 'ok' : state === 'installing' ? 'busy' : 'bad';
     return `
       <p class="set-lede">Install and sign in to coding CLIs inside the on-device Ubuntu environment. The app runs the official installer and browser login for you.</p>
-      ${card('Agent CLIs', rows.map((r) => `
+      ${card('Agent CLIs', (rows.map((r) => `
         <div class="set-list-item">
           <span class="settings-row-main">
             <strong>${esc(r.name)}</strong>
             <small><span class="status ${statusClass(r.state)}"><span class="dot"></span><span>${esc(label[r.state] || r.state)}</span></span></small>
           </span>
           <button type="button" class="btn ghost sm" data-set-action="open-harnesses">${r.state === 'ready' ? 'Manage' : 'Set up'}</button>
-        </div>`).join('') || '<p class="set-hint">Open AI Logins &amp; Browser Auth to set up CLIs.</p>')}
+        </div>`).join('') || '<p class="set-hint">Open AI Logins &amp; Browser Auth to set up CLIs.</p>') + `<div class="set-actions" style="margin-top:10px"><button type="button" class="btn primary sm" data-set-action="open-accounts">Open Accounts sheet</button></div>`)}
       ${note('Install runs the official package or installer inside PRoot; Sign in opens the CLI browser login and flips the state to Ready automatically. Raw spawn errors are never shown.')}
     `;
   }
@@ -1106,7 +1106,7 @@
     }).join('');
     return `
       <p class="set-lede">Turn each ready-to-use model on or off, log in or out, or switch accounts.</p>
-      ${card('Models & accounts', rows || '<p class="set-hint">No providers available.</p>')}
+      ${card('Models & accounts', (rows || '<p class="set-hint">No providers available.</p>') + `<div class="set-actions" style="margin-top:10px"><button type="button" class="btn primary sm" data-set-action="open-accounts">Open Unified Accounts</button></div>`)}
       ${note('Turned-off providers stay configured but are skipped when picking a chat target. Logging out removes the saved API key from this device.')}
     `;
   }
@@ -1331,6 +1331,8 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.6.2', 'NEW', 'Unified Accounts sheet & dock avatars', 'Added the AntiGem-style Accounts bottom sheet showing real per-CLI status, discovered CLI versions, optional real account/plan details, Sign in / Sign out / Settings actions, and stacked circular account avatars in the bottom dock and header.'],
+      ['1.6.1', 'NEW', 'Context Memory, usage bar & working strip', 'Added collapsible Context Memory summary cards, automatic older-turn compression near context limits, per-message token/usage bars, and live working status strip with Stop control.'],
       ['1.5.7', 'FIX', 'Auto-switch to a working model', 'When a saved model id is retired (for example an old OpenRouter free slug), provider tests and chat requests now fetch the live model list, retry with a working chat model automatically, and save it for future messages. Errors about auth, quota or rate limits are never auto-switched.'],
       ['1.5.7', 'NEW', 'Memory, model accounts & Leader mode', 'Persistent memory is injected into every chat and agent run (auto-captured summaries plus manual Remember and a Settings memory manager). Providers get On/Off, Log out and Switch account controls. A new Team Leader (Turbo) agent mode plans the request, divides tasks between the specialists and posts a final summary.'],
       ['1.5.6', 'NEW', 'Browser tools in AI chat & agents', 'Provider tool calling wires navigate, screenshot, click, type, readText, waitFor, back and close into chat and the four-agent team with session/per-URL approval gates, dangerous-scheme blocking, a 6-round tool loop, provider-shaped screenshot payloads, and visible tool/approval status.'],
@@ -1621,6 +1623,7 @@
       case 'open-marketplace-skills': window.PDLStudios?.openMarketplaceStudio?.('skills'); break;
       case 'open-github': window.PDLStudios?.openGitHubStudio?.(); break;
       case 'open-harnesses': window.QLHarnesses?.openHarnessesSheet?.(); break;
+      case 'open-accounts': window.QLAccounts?.open?.(); break;
       case 'memory-add': {
         const input = $('#memAddInput');
         const text = String(input?.value || '').trim();

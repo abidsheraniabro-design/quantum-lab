@@ -72,6 +72,9 @@
         </div>
       </div>
       <div style="display:flex;gap:8px;align-items:center">
+        <button class="icon-btn" id="topAccountsBtn" data-open-accounts aria-label="Accounts" title="Accounts">
+          <svg class="ico"><use href="#i-user"/></svg>
+        </button>
         <button class="icon-btn" id="topNewChatBtn" aria-label="New chat" title="New chat">
           <svg class="ico"><use href="#i-plus"/></svg>
         </button>
@@ -88,7 +91,7 @@
       <!-- HOME -->
       <section class="view" id="view-home" data-view="home">
         <div class="hero">
-          <p class="eyebrow">Quantum Lab v1.6.1</p>
+          <p class="eyebrow">Quantum Lab v1.6.2</p>
           <h1>Build software from your pocket.</h1>
           <p class="lede">Four collaborating AI agents, CodeMirror IDE, GitHub sync, Project Doctor, API &amp; SQL studios, site deployment, and real Gradle Android APK builds.</p>
         </div>
@@ -408,6 +411,11 @@
           <div class="card-head">
             <h2>Connections &amp; Security</h2>
           </div>
+          <button class="row" data-open-accounts>
+            <span class="row-icon"><span class="acct-stack acct-stack-sm" id="profileAccountAvatars" aria-hidden="true"></span></span>
+            <span class="row-text"><strong>Accounts</strong><small>Antigravity, Claude Code, OpenCode, Codex &amp; DeepSeek</small></span>
+            <svg class="ico chev"><use href="#i-chevron"/></svg>
+          </button>
           <button class="row" data-action="harnesses">
             <span class="row-icon"><svg class="ico"><use href="#i-agents"/></svg></span>
             <span class="row-text"><strong>AI Logins &amp; Dev Environment</strong><small>Browser sign-in (Gemini, Codex, Claude, OpenCode, Ubuntu)</small></span>
@@ -436,7 +444,7 @@
         </section>
 
         <section class="card">
-          <div class="card-head"><h2>App</h2><span class="badge">v1.6.1</span></div>
+          <div class="card-head"><h2>App</h2><span class="badge">v1.6.2</span></div>
           <button class="row" data-action="settings">
             <span class="row-icon"><svg class="ico"><use href="#i-settings"/></svg></span>
             <span class="row-text"><strong>Settings &amp; Preferences</strong><small id="themeLine">Themes, appearance, terminal, backups &amp; more</small></span>
@@ -481,6 +489,10 @@
       </button>
       <button class="tab" data-nav="profile">
         <svg class="ico"><use href="#i-user"/></svg><span>Profile</span>
+      </button>
+      <button type="button" class="tab tab-accounts" id="dockAccountsBtn" data-open-accounts aria-label="Accounts" title="Accounts">
+        <span class="acct-stack" id="dockAccountAvatars" aria-hidden="true"></span>
+        <span>Accounts</span>
       </button>
     </nav>
   </div>
@@ -584,6 +596,7 @@
   <script src="./ui-studios.js"></script>
   <script src="./gmail.js"></script>
   <script src="./harnesses.js"></script>
+  <script src="./accounts.js"></script>
   <script src="./download-tracker.js"></script>
   <script src="./cli-bridge.js"></script>
   <script src="./browser-agent.js"></script>

@@ -2,9 +2,17 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.5.7)
+## Current status (v1.6.2)
 
-> v1.5.7 is the current version on `main`: persistent memory, model account options, Leader (Turbo) team mode and automatic model switching. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.6.2 is the current version on `main`: Unified Accounts Sheet with real CLI status/version discovery and account triggers. v1.6.1 added Context Memory, usage/token bars and the Working status strip. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Unified Accounts Sheet (v1.6.2)
+- **Implemented** — `web/accounts.js` adds an AntiGem-style Accounts bottom sheet with per-agent cards for Antigravity, Claude Code, OpenCode, Codex and DeepSeek. Cards show real status dots/pills (`Ready`, `Sign in required`, `Not installed`), real discovered CLI version chips, an optional real plan/quota chip only when present, and Sign in / Sign out / Settings actions. Triggers: bottom-dock stacked avatars, top header button and Profile row. Android `LinuxManager.collectCliAccounts()` supplies real account metadata (`cliAccounts`); `agy` CLI is mapped in `CliBridge.java` and `web/cli-bridge.js`. Release v1.6.2 includes the version bump and passing `tests/accounts-sheet.test.mjs`.
+- **Not verified** — real-device Accounts Sheet interactions (open/refresh/sign-in/out/settings on a physical phone), real CLI Sign in / Sign out on hardware (state is statically/dynamically tested with mocks only), and multi-account Switch: the Switch button appears only when provider state exposes multiple accounts or `canSwitch`, but end-to-end multi-account switching is not implemented.
+
+### Context Memory, usage bars & Working strip (v1.6.1)
+- **Implemented** — collapsible Context Memory Active Summary card shown only after older turns are compressed; compression runs at 85% estimated context usage, locally summarizes older turns and keeps the last 6 raw messages in requests; per-message usage/token bars show input/output tokens, context tokens/percentage, time and model; the Working status strip shows elapsed time, tool calls, thoughts, running count and last-action preview, with Send→Stop.
+- **Not verified** — real-device long-chat compression behaviour under real provider token accounting and real-device layout of the card/strip are not phone-tested; CI covers JS/static wiring and headless tests only.
 
 ### Mobile shell layout & keyboard anchoring (v1.5.6)
 - **Pinned shell** — `web/styles.css` makes `html`/`body`/`.app` a fixed `100dvh` non-scrolling flex column. The top bar (`.topbar`) and bottom tab bar (`.tabbar`) are non-shrinking flex items; `main#main` is the only vertical scroll container. `web/app.js` `setView()` now resets `main#main` scroll instead of the window.

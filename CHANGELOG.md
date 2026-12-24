@@ -1,5 +1,37 @@
 # Changelog
 
+## [1.6.2] — 2026-12-24
+
+### Added
+- **Unified Accounts Sheet** (`web/accounts.js`): AntiGem-style bottom sheet with per-agent cards for Antigravity, Claude Code, OpenCode, Codex and DeepSeek; real status dots/pills (`Ready`, `Sign in required`, `Not installed`), real discovered CLI version chips, an optional real plan/quota chip only when present, and Sign in / Sign out / Settings actions.
+- **Account triggers**: stacked account avatars in the bottom dock, plus header and Profile entry points; all open the same unified sheet and refresh CLI discovery without blocking.
+- **Real account metadata**: `LinuxManager.collectCliAccounts()` reads existing CLI auth files (Claude, Antigravity, Codex, OpenCode, Gemini) into `cliAccounts`; `agy-cli` is mapped in `CliBridge.java` and `web/cli-bridge.js`.
+
+### Changed
+- Version bumped to `1.6.2` across `package.json`, `android/app/build.gradle`, `AppUpdater.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/updater.js`, `web/index.html` and tests; the service-worker cache is `ql-shell-v1.6.2` and includes `accounts.js`.
+- `tests/accounts-sheet.test.mjs` normalizes VM-realm values to plain JSON before strict `deepEqual` (assertions unchanged in meaning).
+
+### Included / verified from the 1.6.x line
+- Updater fixes remain in place: semver extraction, `pickLatestRelease` selecting the highest version, and `apk-latest` release-name parsing.
+- Bundled `terminal-server.mjs` copy + auto-start for "This phone" remains in place and is covered by tests.
+
+### Tests
+- Added `tests/accounts-sheet.test.mjs`; full suite 123/123 passing and `node --check web/*.js` clean.
+
+## [1.6.1] — 2026-12-24
+
+### Added
+- **Context Memory card**: collapsible "Context Memory · Active Summary" card in chat, shown only when older turns have been compressed; the summary is stored per session in `session.contextMemory`.
+- **Automatic context compression**: when estimated context usage reaches 85%, older turns are locally summarized and sent as a Context Memory block, while the last 6 raw messages remain uncompressed. Original messages stay stored on-device.
+- **Usage/token bar**: per-message bar shows input/output tokens, estimated context tokens/percentage, generation time and model; the header pill shows context percentage and token count.
+- **Working status strip**: live `Working Xs · N tool calls · M thoughts · K running` line plus last-action preview; the composer Send button switches to Stop while generating.
+
+### Included / verified from the 1.6.x line
+- Bundled `terminal-server.mjs` auto-start for "This phone" and updater fixes (semver extraction, `pickLatestRelease` highest-version selection, `apk-latest` parsing) are present in this release line and covered by passing tests.
+
+### Tests
+- Added chat UI coverage for compression threshold/recent-turn retention, Context Memory rendering, usage bars, working strip and Stop control.
+
 ## [1.6.0] — 2026-12-24
 
 ### Added
