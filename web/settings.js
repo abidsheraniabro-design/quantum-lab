@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.7';
+  const APP_VERSION = '1.5.8';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -429,6 +429,7 @@
   function sectionServers() {
     const mode = prefs.servers.mode;
     const cfg = (() => { try { return window.PDLTerminal?.state?.() || {}; } catch { return {}; } })();
+    const vaultToken = (() => { try { return window.PDLVault?.getVaultToken?.?() || ''; } catch { return ''; } })();
     return `
       <p class="set-lede">Configure where commands run. Quantum Lab ships a bundled Ubuntu runtime; the optional WebSocket bridge adds host-side tools to the web build.</p>
       ${card('Where the server runs', `
@@ -437,6 +438,17 @@
           <button type="button" data-server-mode="server" class="${mode === 'server' ? 'is-active' : ''}">WebSocket server</button>
         </div>
         <p class="set-hint">${mode === 'local' ? 'The bundled PRoot Ubuntu runtime runs bash, Python 3, Node and apt without root.' : 'Commands are sent to your own terminal-server.mjs over a token-authenticated WebSocket.'}</p>
+      `)}
+      ${card('Terminal bridge (this phone)', `
+        <p>Start the embedded terminal WebSocket server inside PRoot. The server runs from the APK‑bundled <code>terminal-server.mjs</code>.</p>
+        <div class="set-actions" id="termBridgeActions">
+          ${mode === 'local'
+            ? `<button type="button" class="btn ghost sm" data-set-action="term-bridge-start">Start terminal bridge</button>
+               <button type="button" class="btn ghost sm" data-set-action="term-bridge-stop" hidden>Stop terminal bridge</button>`
+            : ''}
+          <span id="termBridgeStatus" class="muted">${mode === 'local' ? 'Ready' : '—'}</span>
+        </div>
+        <p class="muted" id="termBridgeHint">Token from vault • Port 8787 • LAN URL: <code>ws://127.0.0.1:8787/term</code></p>
       `)}
       ${card('IDE Bridge address', `
         ${field('WebSocket URL', `<input id="setBackendUrl" placeholder="wss://your-server.example.com/term" value="${esc(cfg.url || '')}" autocomplete="off" spellcheck="false" />`)}
@@ -517,6 +529,88 @@
     if (stop) stop.disabled = !st.running;
     const rotate = $('[data-set-action="proxy-regenerate-token"]');
     if (rotate) rotate.disabled = !!st.running;
+  }
+
+  async function startTermBridge() {
+    try {
+      // Try to retrieve token from vault first
+      let token = '';
+      try { token = window.PDLVault?.getSecret?.('term-bridge-token') || ''; } catch { /* ignore */ }
+      if (!token) {
+        // Generate a new token and store it in the vault
+        token = cryptoRandomToken();
+        try { await window.PDLVault?.saveSecret?.('term-bridge-token', token); } catch { /* ignore */ }
+      }
+
+      // Get the backend URL from the input
+      const urlInput = $('#setBackendUrl');
+      const backendUrl = urlInput ? (urlInput.value || 'ws://127.0.0.1:8787/term') : 'ws://127.0.0.1:8787/term';
+
+      // Call the native bridge to start the terminal server
+      const result = await window.PDLNative?.terminalBridgeStart?.(token, '8787', '');
+      if (!result) throw new Error('Native bridge not available');
+
+      const data = JSON.parse(result || '{}');
+      if (data.ok) {
+        // Update UI
+        $('#termBridgeStatus').textContent = 'Running';
+        $('#termBridgeActions').hide().siblings('button').show();
+        // Auto-fill the IDE bridge address with the token
+        if (urlInput) {
+          urlInput.value = backendUrl;
+          // Also try to set the token in the vault-input if it exists
+          const tokenInput = $('#setBackendToken');
+          if (tokenInput) tokenInput.value = token;
+        }
+        notify('Terminal bridge started');
+      } else {
+        throw new Error(data.error || 'Unknown error');
+      }
+    } catch (err) {
+      notify(err?.message || 'Failed to start terminal bridge');
+    }
+  }
+
+  async function stopTermBridge() {
+    try {
+      const result = await window.PDLNative?.terminalBridgeStop?.();
+      if (result) {
+        const data = JSON.parse(result || '{}');
+        if (data.ok) {
+          $('#termBridgeStatus').textContent = 'Stopped';
+          notify('Terminal bridge stopped');
+        }
+      }
+    } catch (err) {
+      notify(err?.message || 'Failed to stop terminal bridge');
+    }
+  }
+
+  function cryptoRandomToken() {
+    const buf = new Uint8Array(16);
+    crypto.getRandomValues(buf);
+    return Array.from(buf).map(b => b.toString(16).padStart(2, '0')).join('');
+  }
+
+  async function stopTermBridge() {
+    try {
+      const result = await window.PDLNative?.terminalBridgeStop?.();
+      if (result) {
+        const data = JSON.parse(result || '{}');
+        if (data.ok) {
+          $('#termBridgeStatus').textContent = 'Stopped';
+          notify('Terminal bridge stopped');
+        }
+      }
+    } catch (err) {
+      notify(err?.message || 'Failed to stop terminal bridge');
+    }
+  }
+
+  function cryptoRandomToken() {
+    const buf = new Uint8Array(32);
+    crypto.getRandomValues(buf);
+    return Array.from(buf).map(b => b.toString(16).padStart(2, '0')).join('');
   }
 
   function sectionMcp() {
@@ -2155,6 +2249,14 @@
       if (ensuring && typeof ensuring.then === 'function') {
         ensuring.then(() => syncProxyUi()).catch(() => syncProxyUi());
       }
+    }
+
+    if (id === 'term-bridge-start') {
+      startTermBridge();
+    }
+
+    if (id === 'term-bridge-stop') {
+      stopTermBridge();
     }
 
     if (id === 'mcp') {

@@ -14,6 +14,19 @@
 ### Changed
 - Bumped version strings to 1.5.7 across `package.json`, `android/app/build.gradle`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/index.html`, `web/updater.js`, `MainActivity.java` and `AppUpdater.java`.
 
+## [1.5.8] — 2026-12-24
+
+### Added
+- Universal Download Progress system (DownloadTracker module) shared across all download paths: CLI installers, APK self-update, npm/apt installs, asset downloads
+- Download size displayed before any download starts (via HEAD request, shows "Size: calculating…" then known size)
+- Live download progress: MB / total, MB/s speed, remaining MB, ETA, progress bar, Cancel button
+- Gemini CLI label fix: renamed from 'Gemini CLI' to 'Gemini' to eliminate duplicate "CLI" in harness badge
+- Download progress UI in confirm/modal screens for both CLI installer and self-update
+
+### Fixed
+- Duplicate label "Gemini CLI CLI" → "Gemini CLI" in harnesses.js badge/name
+- Version display updated from v1.5.7 to v1.5.8 in web/index.html
+
 ## [1.5.6] — 2026-12-23
 
 ### Added

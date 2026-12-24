@@ -58,6 +58,11 @@ public final class LinuxManager {
     private volatile int localProxyPort = 8787;
     private volatile String localProxyError = "";
 
+    // Terminal bridge (standalone Node server inside PRoot)
+    private volatile Process localTerminalBridgeProcess;
+    private volatile int localTerminalBridgePort = 8787;
+    private volatile String localTerminalBridgeError = "";
+
     public LinuxManager(Context context, EventSink sink) {
         this.context = context.getApplicationContext();
         MobileOptimizationService.init(this.context);
@@ -363,7 +368,204 @@ public final class LinuxManager {
         sink.emit("proxy-status", payload);
     }
 
+    /* --------------------------- terminal bridge --------------------------- */
+
+    /**
+     * Starts the bundled terminal-server.mjs inside PRoot with the given
+     * token and port.  Writes the asset from the APK into
+     * /root/.quantum-lab/terminal-server.mjs first.
+     * Environment set:
+     *   PDL_TERM_TOKEN <token>
+     *   PDL_TERM_PORT  <port>
+     *   PDL_TERM_HOST  127.0.0.1
+     *   PDL_TERM_ROOT  <workspacePath> or /root
+     * Emits "terminal-bridge-status" via the EventSink.
+     */
+    public synchronized String startLocalTerminalBridge(String token, int port, String workspacePath) {
+        JSONObject out = new JSONObject();
+        try {
+            if (token == null || token.trim().isEmpty()) {
+                throw new IOException("Terminal bridge token is required");
+            }
+            if (port < 1024 || port > 65535) {
+                throw new IOException("Port must be between 1024 and 65535");
+            }
+            if (!installer.isInstalled()) {
+                throw new IOException("Install the Ubuntu runtime first");
+            }
+
+            // Write the bundled terminal-server.mjs into the PRoot rootfs
+            String assetName = "server/terminal-server.mjs";
+            String targetDir = "root/.quantum-lab";
+            File proxyDir = new File(installer.getRootfs(), targetDir);
+            if (!proxyDir.mkdirs() && !proxyDir.exists()) {
+                throw new IOException("Could not create " + targetDir + " directory in rootfs");
+            }
+            File serverFile = new File(proxyDir, "terminal-server.mjs");
+            // Copy asset from APK
+            try (InputStream in = context.getAssets().open(assetName)) {
+                ByteArrayOutputStream baos = new ByteArrayOutputStream();
+                byte[] buf = new byte[4096];
+                int n;
+                while ((n = in.read(buf)) != -1) baos.write(buf, 0, n);
+                try (FileOutputStream fos = new FileOutputStream(serverFile)) {
+                    fos.write(baos.toByteArray());
+                }
+            } catch (IOException e) {
+                throw new IOException("Failed to copy terminal-server.mjs from assets: " + e.getMessage());
+            }
+
+            // Determine workspace root: use provided path or fall back to /root
+            String rootPath;
+            if (workspacePath != null && !workspacePath.trim().isEmpty()) {
+                rootPath = workspacePath.trim();
+            } else {
+                rootPath = "/root";
+            }
+            // Ensure the directory exists
+            File rootDir = new File(rootPath);
+            if (!rootDir.exists() && !rootDir.mkdirs()) {
+                throw new IOException("Could not create workspace root: " + rootPath);
+            }
+
+            List<String> cmd = new ArrayList<>();
+            for (String part : LinuxSession.prootPrefix(installer, "/root")) cmd.add(part);
+            cmd.add("/usr/bin/env");
+            cmd.add("-i");
+            cmd.add("HOME=/root");
+            cmd.add("LANG=C.UTF-8");
+            cmd.add("LC_ALL=C.UTF-8");
+            cmd.add("PDL_TERM_TOKEN=" + token);
+            cmd.add("PDL_TERM_PORT=" + port);
+            cmd.add("PDL_TERM_HOST=127.0.0.1");
+            cmd.add("PDL_TERM_ROOT=" + rootPath);
+            cmd.add("/usr/bin/node");
+            cmd.add("/root/.quantum-lab/terminal-server.mjs");
+
+            ProcessBuilder builder = new ProcessBuilder(cmd);
+            builder.redirectErrorStream(true);
+            File tmp = installer.getTmpDir();
+            if (tmp.isDirectory()) builder.directory(tmp);
+            LinuxSession.applyProotEnvironment(builder, installer);
+            final Process process = builder.start();
+
+            localTerminalBridgeProcess = process;
+            localTerminalBridgePort = port;
+
+            // Drain output thread
+            Thread drain = new Thread(() -> {
+                try (InputStream in = process.getInputStream()) {
+                    byte[] buffer = new byte[4096];
+                    while (in.read(buffer) != -1) { /* drain */ }
+                } catch (IOException ignored) { }
+            }, "pdl-termbridge-log");
+            drain.setDaemon(true);
+            drain.start();
+
+            // Watchdog for process exit
+            Thread watcher = new Thread(() -> {
+                int code = -1;
+                try {
+                    code = process.waitFor();
+                } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                }
+                if (localTerminalBridgeProcess == process) {
+                    localTerminalBridgeProcess = null;
+                    emitTerminalBridgeStatus();
+                }
+            }, "pdl-termbridge-exit");
+            watcher.setDaemon(true);
+            watcher.start();
+
+            emitTerminalBridgeStatus();
+            out.put("ok", true);
+            out.put("running", true);
+            out.put("host", "127.0.0.1");
+            out.put("port", port);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("running", false);
+                out.put("error", friendly(e));
+            } catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+
+    public synchronized String stopLocalTerminalBridge() {
+        JSONObject out = new JSONObject();
+        try {
+            Process p = localTerminalBridgeProcess;
+            if (p != null) {
+                terminateProcess(p);
+                localTerminalBridgeProcess = null;
+            }
+            localTerminalBridgeProcess = null;
+            localTerminalBridgePort = 8787; // reset to default
+            emitTerminalBridgeStatus();
+            out.put("ok", true);
+            out.put("running", false);
+            out.put("host", "127.0.0.1");
+            out.put("port", localTerminalBridgePort);
+        } catch (Exception e) {
+            try {
+                out.put("ok", false);
+                out.put("error", friendly(e));
+            } catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+
+    public synchronized String localTerminalBridgeStatus() {
+        JSONObject out = new JSONObject();
+        try {
+            Process p = localTerminalBridgeProcess;
+            boolean alive = p != null && p.isAlive();
+            out.put("ok", true);
+            out.put("running", alive);
+            out.put("host", "127.0.0.1");
+            out.put("port", localTerminalBridgePort);
+            if (localTerminalBridgeError != null && !localTerminalBridgeError.isEmpty()) {
+                out.put("error", localTerminalBridgeError);
+            }
+        } catch (Exception e) {
+            try { out.put("ok", false); out.put("running", false); } catch (Exception ignored) { }
+        }
+        return out.toString();
+    }
+
+    private void emitTerminalBridgeStatus() {
+        JSONObject payload = new JSONObject();
+        try {
+            Process p = localTerminalBridgeProcess;
+            payload.put("running", p != null && p.isAlive());
+            payload.put("host", "127.0.0.1");
+            payload.put("port", localTerminalBridgePort);
+            if (localTerminalBridgeError != null && !localTerminalBridgeError.isEmpty()) payload.put("error", localTerminalBridgeError);
+        } catch (Exception ignored) { }
+        sink.emit("terminal-bridge-status", payload);
+    }
+
     private static void terminateProcess(Process process) {
+        if (process == null) return;
+        try { process.destroy(); } catch (Exception ignored) { }
+        long deadline = System.currentTimeMillis() + 1500L;
+        while (System.currentTimeMillis() < deadline) {
+            try {
+                process.exitValue();
+                return;
+            } catch (IllegalThreadStateException alive) {
+                try { Thread.sleep(40L); } catch (InterruptedException e) {
+                    Thread.currentThread().interrupt();
+                    break;
+                }
+            }
+        }
+        try { process.destroyForcibly(); } catch (Exception ignored) { }
+    }
+
+    /* ---------- existing proxy fields and methods (unchanged) ---------- */
         if (process == null) return;
         try { process.destroy(); } catch (Exception ignored) { }
         long deadline = System.currentTimeMillis() + 1500L;

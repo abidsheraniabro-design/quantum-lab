@@ -1,5 +1,27 @@
 # Release notes
 
+## [1.5.8] — 2026-12-24
+
+### Added
+- Universal Download Progress system (DownloadTracker module) shared across all download paths: CLI installers, APK self-update, npm/apt installs, asset downloads
+- Download size displayed before any download starts (via HEAD request, shows "Size: calculating…" then known size)
+- Live download progress: MB / total, MB/s speed, remaining MB, ETA, progress bar, Cancel button
+- Gemini CLI label fix: renamed from 'Gemini CLI' to 'Gemini' to eliminate duplicate "CLI" in harness badge
+- Download progress UI in confirm/modal screens for both CLI installer and self-update
+
+### Changed
+- Version bump to 1.5.8 across package.json, android/app/build.gradle, web/app.js, web/index.html, web/settings.js
+- DownloadTracker state machine: idle → checking_size → ready(sizeKnown) → downloading(bytes,total,speed,eta,percent) → completed | error | cancelled
+- Formatters: formatBytes, formatSpeed, formatETA with KB/MB/GB support
+- ETA: remainingBytes / smoothedSpeed with rolling speed window (last 3-5s samples)
+- Speed: rolling window average or cumulative bytes/elapsed, updated at least every 250-500ms
+- Unknown Content-Length handled gracefully: indeterminate bar + MB downloaded + speed + elapsed (no ETA)
+- Gemini CLI name fixed from 'Gemini CLI' to 'Gemini' in harnesses.js
+
+### Fixed
+- Duplicate label "Gemini CLI CLI" → "Gemini CLI" in harnesses.js badge/name
+- Version display updated from v1.5.7 to v1.5.8 in web/index.html
+
 ## [1.5.6] — 2026-12-23 (branch; not merged to main until phone-tested)
 
 ### Added

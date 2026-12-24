@@ -908,6 +908,35 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public String terminalBridgeStart(String token, String portJson, String workspacePath) {
+            try {
+                int port = portJson != null ? Integer.parseInt(portJson.trim()) : 8787;
+                LinuxManager mgr = linuxManager;
+                if (mgr == null) return "{\"ok\":false,\"error\":\"Linux manager not initialized\"}";
+                String result = mgr.startLocalTerminalBridge(token, port, workspacePath);
+                return result;
+            } catch (Exception e) {
+                return "{\"ok\":false,\"error\":\"" + e.getMessage() + "\"}";
+            }
+        }
+
+        @JavascriptInterface
+        public String terminalBridgeStop() {
+            LinuxManager mgr = linuxManager;
+            if (mgr == null) return "{\"ok\":false,\"error\":\"Linux manager not initialized\"}";
+            String result = mgr.stopLocalTerminalBridge();
+            return result;
+        }
+
+        @JavascriptInterface
+        public String terminalBridgeStatus() {
+            LinuxManager mgr = linuxManager;
+            if (mgr == null) return "{\"ok\":false,\"error\":\"Linux manager not initialized\"}";
+            String result = mgr.localTerminalBridgeStatus();
+            return result;
+        }
+
+        @JavascriptInterface
         public boolean updaterOpenUnknownSourcesSettings() {
             return ensureAppUpdater().openUnknownSourcesSettings();
         }

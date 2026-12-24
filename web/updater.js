@@ -9,6 +9,38 @@
     + 'Android cannot update it in place, so uninstall required because signing key differs. '
     + 'Back up or export your data first, then uninstall Quantum Lab and install the new APK from the release page.';
 
+  // Import the shared DownloadTracker
+  let downloadTracker = null;
+
+  function setDownloadTracker(tracker) {
+    downloadTracker = tracker;
+  }
+
+  function formatBytes(bytes) {
+    if (bytes === null || bytes === undefined || Number.isNaN(bytes)) return 'unknown';
+    if (bytes <= 0) return '0 B';
+    const mb = bytes / (1024 * 1024);
+    if (mb < 1) return `${Math.max(1, Math.round(bytes / 1024))} KB`;
+    if (mb < 1024) return `${mb.toFixed(1)} MB`;
+    return `${(mb / 1024).toFixed(2)} GB`;
+  }
+
+  function formatSpeed(bytesPerSecond) {
+    if (bytesPerSecond <= 0) return '0 B/s';
+    const mb = bytesPerSecond / (1024 * 1024);
+    if (mb >= 1) return `${mb.toFixed(2)} MB/s`;
+    const kb = bytesPerSecond / 1024;
+    return `${kb.toFixed(1)} KB/s`;
+  }
+
+  function formatETA(seconds) {
+    if (seconds <= 0) return 'almost done';
+    if (seconds < 60) return `${seconds}s remaining`;
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}:${secs < 10 ? '0' : ''}${secs}min remaining`;
+  }
+
   function parseSemver(raw) {
     const clean = String(raw || '').trim().replace(/^v/i, '');
     const match = clean.match(/^(\d+)\.(\d+)\.(\d+)(?:-([0-9A-Za-z.-]+))?/);
@@ -144,7 +176,7 @@
     };
   }
 
-  function createUpdateStateMachine(initialVersion = '1.5.7') {
+  function createUpdateStateMachine(initialVersion = '1.5.8') {
     const state = {
       // idle | checking | up_to_date | available | needs_permission | downloading | verifying |
       // ready_to_install | installing | installed | key_mismatch | browser_fallback | error
@@ -181,7 +213,7 @@
     };
   }
 
-  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.7');
+  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.8');
 
   function lastReleasePageUrl() {
     return machine.state().releasePageUrl || FALLBACK_RELEASE_URL;
@@ -280,7 +312,7 @@
     }
   }
 
-  function startInstall() {
+  async function startInstall() {
     const st = machine.state();
     const info = st.releaseInfo;
     if (!info || !info.apkUrl) {
@@ -306,6 +338,51 @@
       return false;
     }
 
+    // --- Size check before download ---
+    if (downloadTracker) {
+      try {
+        // Find the APK URL from the release assets
+        const apkUrl = info.apkUrl;
+        if (apkUrl) {
+          await downloadTracker.checkSize(apkUrl);
+          // Update UI with size info
+          const snap = machine.state();
+          machine.transition(snap.status, {
+            message: snap.status === 'idle' || snap.status === 'checking'
+              ? 'Checking release…'
+              : 'Starting verified download…',
+            percent: snap.percent || 0,
+            releasePageUrl
+          });
+          // After size check, if total is known, show it; otherwise "Size unknown"
+          if (downloadTracker.totalBytes !== null) {
+            machine.transition(snap.status, {
+              message: `Download size: ${formatBytes(downloadTracker.totalBytes)}`,
+              percent: snap.percent || 0,
+              releasePageUrl
+            });
+          } else {
+            machine.transition(snap.status, {
+              message: 'Size unknown — starting download…',
+              percent: snap.percent || 0,
+              releasePageUrl
+            });
+          }
+        }
+      } catch (err) {
+        // Size check failed; proceed with "Size unknown"
+        if (downloadTracker) {
+          downloadTracker.totalBytes = null;
+        }
+        machine.transition('checking', {
+          message: `Size check failed: ${err?.message || 'unknown'}. Proceeding without size.`,
+          percent: 0,
+          releasePageUrl
+        });
+      }
+    }
+
+    // --- Proceed with native download ---
     const capability = readNativeCapability(st.currentVersion) || st.nativeCapability || {};
     if (capability.canRequestPackageInstalls === false) {
       machine.transition('needs_permission', {
@@ -319,9 +396,10 @@
     machine.transition('downloading', {
       nativeCapability: capability,
       message: 'Starting verified download…',
-      percent: 2,
+      percent: downloadTracker.totalBytes ? 5 : 2,
       releasePageUrl
     });
+
     let started = false;
     try {
       started = native.updaterDownload(
@@ -344,6 +422,44 @@
       });
       return false;
     }
+
+    // --- Emit progress events during download ---
+    // The native bridge will emit ql:download-progress events
+    // that the WebView (app.js) listens to and updates the UI.
+    // For now, we'll also listen for the existing ql:updater-event
+    // percent updates and map them to the DownloadTracker.
+    if (downloadTracker) {
+      const progressHandler = (event) => {
+        const d = event.detail || {};
+        const percent = Number(d.percent) || 0;
+        const received = downloadTracker.receivedBytes || 0;
+        const total = downloadTracker.totalBytes;
+        const speed = d.speed != null ? d.speed : null;
+        const eta = d.eta != null ? d.eta : null;
+        if (total !== null) {
+          downloadTracker.updateProgress(received || total * percent / 100);
+        } else {
+          // Indeterminate progress - just update elapsed + speed if available
+          if (speed !== null) {
+            downloadTracker.smoothedSpeed = speed;
+          }
+        }
+        // Update machine state percent for UI
+        machine.transition('downloading', {
+          message: d.message || 'Downloading…',
+          percent,
+          releasePageUrl
+        });
+      };
+      window.addEventListener('ql:download-progress', progressHandler);
+      // Clean up on unsubscribe / state change
+      const cleanup = () => window.removeEventListener('ql:download-progress', progressHandler);
+      // Will be cleaned up when the machine resets or on unload
+      if (window.PDLUpdater && window.PDLUpdater.subscribe) {
+        window.PDLUpdater.subscribe(cleanup);
+      }
+    }
+
     return true;
   }
 

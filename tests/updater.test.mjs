@@ -112,18 +112,18 @@ test('pickLatestRelease prefers newer semver over apk-latest', () => {
       assets: [{ name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/latest.apk', size: 100 }]
     },
     {
-      tag_name: 'v1.5.7',
-      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.7',
+      tag_name: 'v1.5.8',
+      html_url: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.5.8',
       assets: [
-        { name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.7.apk', size: 200 },
+        { name: 'quantum-lab-release.apk', browser_download_url: 'https://example.com/1.5.8.apk', size: 200 },
         { name: 'SHA256SUMS.txt', browser_download_url: 'https://example.com/SHA256SUMS.txt', size: 90 }
       ]
     }
   ], '1.5.6');
 
-  assert.equal(picked.version, '1.5.7');
+  assert.equal(picked.version, '1.5.8');
   assert.equal(picked.hasUpdate, true);
-  assert.equal(picked.apkUrl, 'https://example.com/1.5.7.apk');
+  assert.equal(picked.apkUrl, 'https://example.com/1.5.8.apk');
 });
 
 test('pickLatestRelease returns up_to_date with latestVersion equal to current when versions match', () => {

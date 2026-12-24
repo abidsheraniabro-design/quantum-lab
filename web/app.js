@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.5.7';
+  const APP_VERSION = '1.5.8';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
@@ -41,6 +41,9 @@
     runState: 'loading',
     runCount: null
   };
+
+  // Universal DownloadTracker shared across all download paths
+  let downloadTracker = null;
 
   let projects = window.PDLVault.loadProjects();
 
@@ -114,6 +117,82 @@
       closeSheet();
       onConfirm();
     });
+  }
+
+  /* ---------------- Download Progress Sheet ---------------- */
+
+  async function showDownloadProgressSheet() {
+    openSheet('Download Quantum Lab', `
+      <p class="lede" id="downloadSize">Checking size…</p>
+      <div class="progress-container" style="margin: 12px 0;">
+        <div class="progress-bar" style="width:0%"></div>
+      </div>
+      <div class="progress-detail" id="progressDetail">Size: calculating…</div>
+      <div class="progress-speed" id="progressSpeed">—</div>
+      <div class="progress-eta" id="progressETA">—</div>
+      <button class="btn ghost" data-close-sheet>Cancel</button>
+    `);
+
+    const sizeEl = $('#downloadSize');
+    const progressBar = $('#progressBar'); // unused but kept for potential future use
+    const progressDetail = $('#progressDetail');
+    const progressSpeed = $('#progressSpeed');
+    const progressETA = $('#progressETA');
+    const cancelBtn = $('[data-close-sheet]');
+
+    if (!downloadTracker) {
+      if (sizeEl) sizeEl.textContent = 'Download tracker not available';
+      return;
+    }
+
+    // For the APK self-update, check the latest release's APK URL via HEAD
+    // We'll fetch the releases API first to get the APK download URL,
+    // then check its Content-Length.
+    const REPO = 'abidsheraniabro-design/quantum-lab';
+    const RELEASES_API = `https://api.github.com/repos/${REPO}/releases?per_page=10`;
+
+    try {
+      const res = await fetch(RELEASES_API, {
+        headers: { Accept: 'application/vnd.github+json' }
+      });
+      if (!res.ok) throw new Error(`GitHub API ${res.status}`);
+      const releases = await res.json();
+      // Pick the latest release (already done by updater.pickLatestRelease logic)
+      const topRelease = releases[0];
+      if (!topRelease) throw new Error('No releases found');
+
+      const apkUrl = topRelease.assets.find((a) => /release\.apk$/i.test(a.name))?.browser_download_url;
+      if (apkUrl) {
+        // Check size via HEAD on the APK download URL
+        await downloadTracker.checkSize(apkUrl);
+        // After checkSize, update UI
+        const st = downloadTracker.state;
+        if (st === 'ready') {
+          if (sizeEl) sizeEl.textContent = downloadTracker.totalBytes
+            ? `Download size: ${formatBytes(downloadTracker.totalBytes)}`
+            : 'Size: unknown';
+          if (progressDetail) progressDetail.textContent = downloadTracker.totalBytes
+            ? `Download size: ${formatBytes(downloadTracker.totalBytes)}`
+            : 'Size: calculating…';
+          if (progressBar) progressBar.style.width = '0%';
+          if (progressSpeed) progressSpeed.textContent = '—';
+          if (progressETA) progressETA.textContent = '—';
+        }
+      } else {
+        if (sizeEl) sizeEl.textContent = 'No APK found in latest release';
+      }
+    } catch (err) {
+      if (sizeEl) sizeEl.textContent = `Size check failed: ${err?.message || 'unknown'}`;
+      if (progressDetail) progressDetail.textContent = `Size check failed`;
+    }
+
+    // Cancel button
+    if (cancelBtn) {
+      cancelBtn.addEventListener('click', () => {
+        downloadTracker.cancel();
+        closeSheet();
+      });
+    }
   }
 
   window.PDLShell = { openSheet, closeSheet, confirmSheet };
@@ -645,12 +724,8 @@
         break;
       }
       case 'install':
-        if (state.installPrompt) {
-          state.installPrompt.prompt();
-          state.installPrompt.userChoice.finally(() => { state.installPrompt = null; updateInstallLine(); });
-        } else {
-          toast('Already installed or use APK download on Home');
-        }
+        // Show download progress sheet for APK self-update / CLI installer
+        showDownloadProgressSheet();
         break;
       case 'clear':
         confirmSheet({
@@ -818,6 +893,67 @@
     if (state.view === 'ai') renderAiLab();
   });
 
+  // Listen for download progress events from the updater / native bridge
+  window.addEventListener('ql:download-progress', (event) => {
+    const d = event.detail || {};
+    const tracker = window.__downloadTrackerInstance;
+    if (!tracker) return;
+
+    const percent = Number(d.percent) || 0;
+    const received = d.received != null ? d.received : null;
+    const total = d.total != null ? d.total : tracker.totalBytes;
+    const speed = d.speed != null ? d.speed : null;
+    const eta = d.eta != null ? d.eta : null;
+
+    // Update the DownloadTracker state
+    if (total !== null && received !== null) {
+      tracker.updateProgress(received);
+    } else if (total === null && speed !== null) {
+      // Indeterminate: just update speed and elapsed
+      tracker.smoothedSpeed = speed;
+    }
+
+    // Update machine state percent (for updater UI)
+    const st = tracker.state;
+    if (st === 'downloading') {
+      // Find the updater machine and update its percent
+      // This is a best-effort update; the machine state is managed separately
+      try {
+        const updaterPercent = Number(d.percent) || 0;
+        // No direct way to update the machine from here without a ref
+      } catch { /* ignore */ }
+    }
+
+    // Update the download progress sheet UI if visible
+    const sizeEl = $('#downloadSize');
+    const progressDetail = $('#progressDetail');
+    const progressBar = $('#progressBar');
+    const progressSpeed = $('#progressSpeed');
+    const progressETA = $('#progressETA');
+
+    if (percent >= 0 && percent <= 100 && progressDetail) {
+      if (tracker.totalBytes !== null) {
+        const pct = Math.min(100, (received / tracker.totalBytes) * 100 || 0);
+        progressDetail.textContent = `${formatBytes(received)} of ${formatBytes(tracker.totalBytes)} (${pct.toFixed(1)}%)`;
+      } else {
+        progressDetail.textContent = `${formatBytes(received)} downloaded (size unknown)`;
+      }
+    }
+
+    if (progressBar) {
+      const pct = total !== null ? Math.min(100, (received / total) * 100 || 0) : null;
+      progressBar.style.width = (pct || 0) + '%';
+    }
+
+    if (progressSpeed) {
+      progressSpeed.textContent = speed !== null ? `${formatSpeed(speed) || '—'}` : '—';
+    }
+
+    if (progressETA && eta !== null) {
+      progressETA.textContent = formatETA(eta);
+    }
+  });
+
   window.addEventListener('beforeinstallprompt', (event) => {
     event.preventDefault();
     state.installPrompt = event;
@@ -885,6 +1021,21 @@
     setView(initial, { scroll: false });
     installViewportInsetSync();
 
+    // Initialize shared DownloadTracker
+    downloadTracker = new DownloadTracker({
+      onProgress: (progress) => {
+        // UI updates handled per-download-path; tracker just emits events
+        // Could be wired to a shared progress panel
+      },
+      onStateChange: (state, patch) => {
+        // State change logging
+        // console.log(`DownloadTracker state: ${state}`, patch);
+      },
+      onError: (err) => {
+        toast(`Download error: ${err?.message || 'unknown'}`);
+      }
+    });
+    window.__downloadTrackerInstance = downloadTracker;
     fetchBuild();
     window.PDLGmail?.maybeAutoConnectOnBoot?.();
 

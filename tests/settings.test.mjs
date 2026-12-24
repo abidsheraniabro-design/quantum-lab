@@ -140,7 +140,7 @@ test('service worker and version stay in sync', () => {
   assert.match(sw, /\.\/settings\.js/);
 
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.5.7');
+  assert.equal(pkg.version, '1.5.8');
   const gradle = text('android/app/build.gradle');
   assert.match(gradle, /versionName '1\.5\.7'/);
   assert.match(pkg.scripts.test, /settings\.test\.mjs/);

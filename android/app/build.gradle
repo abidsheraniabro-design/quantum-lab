@@ -23,7 +23,7 @@ android {
         minSdk 24
         targetSdk 28
         versionCode buildVersionCode
-        versionName '1.5.7'
+        versionName '1.5.8'
         resourceConfigurations += ['en']
     }
 
@@ -91,8 +91,14 @@ def syncProxyAsset = tasks.register('syncProxyAsset', Copy) {
     from(proxySource)
     into(generatedAssetsRoot.map { it.dir('server') })
 }
+// Bundle server/terminal-server.mjs the same way for the terminal bridge.
+def terminalServerSource = rootProject.file('../server/terminal-server.mjs')
+def syncTerminalServerAsset = tasks.register('syncTerminalServerAsset', Copy) {
+    from(terminalServerSource)
+    into(generatedAssetsRoot.map { it.dir('server') })
+}
 android.sourceSets.main.assets.srcDirs += generatedAssetsRoot.get().asFile
-tasks.named('preBuild').configure { dependsOn syncWebAssets, syncProxyAsset }
+tasks.named('preBuild').configure { dependsOn syncWebAssets, syncProxyAsset, syncTerminalServerAsset }
 tasks.named('clean').configure { delete generatedAssetsRoot }
 
 dependencies {

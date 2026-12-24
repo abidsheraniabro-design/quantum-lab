@@ -8,8 +8,8 @@
   const HARNESS_META = [
     {
       id: 'gemini-cli',
-      name: 'Gemini CLI',
-      badge: 'CLI · Gmail',
+      name: 'Gemini',
+      badge: 'Gmail',
       plan: 'Free plan',
       pkg: '@google/gemini-cli',
       bin: 'gemini',
