@@ -129,14 +129,14 @@
     return parsed;
   }
 
-  async function startSession({ agentName = 'Quantum Agent', reason = 'Automate web workflow' } = {}) {
+  async function startSession({ agentName = 'Quantum Agent', reason = 'Automate web workflow', allowAll = false } = {}) {
     if (runtime.active) return { ok: true, sessionId: runtime.sessionId };
     runtime.stopped = false;
     runtime.agentName = agentName;
 
     if (hasNativeBrowser() && !runtime.driver) {
       nativeExec({ action: 'start', agent: agentName, reason });
-    } else {
+    } else if (!allowAll) {
       const ok = await requestApproval({
         kind: 'session',
         title: 'Allow Agent Browser Control?',
@@ -154,7 +154,7 @@
     return { ok: true, sessionId: runtime.sessionId };
   }
 
-  async function navigate(rawUrl, { allowDangerousScheme = false } = {}) {
+  async function navigate(rawUrl, { allowDangerousScheme = false, allowAll = false } = {}) {
     ensureActive();
     const checked = validateBrowserUrl(rawUrl, { allowDangerousScheme });
 
@@ -169,16 +169,22 @@
       return { ok: true, url: runtime.currentUrl };
     }
 
-    const approved = await requestApproval({
-      kind: 'navigate',
-      title: checked.dangerous ? 'Approve Restricted Scheme?' : 'Navigate Browser?',
-      message: checked.dangerous
-        ? `WARNING: Restricted URL scheme (${checked.scheme}//).\n\nTarget URL:\n${checked.url}`
-        : `Allow ${runtime.agentName} to navigate to:\n\n${checked.url}`,
-      url: checked.url,
-      dangerous: checked.dangerous
-    });
-    if (!approved) throw new Error('Navigation cancelled by user');
+    // Allow all only skips approval for safe http(s)/about URLs. Dangerous
+    // schemes (file:, javascript:, vbscript:, data:) always require an
+    // explicit approval and are rejected unless allowDangerousScheme is set.
+    const skipApproval = !!allowAll && !checked.dangerous;
+    if (!skipApproval) {
+      const approved = await requestApproval({
+        kind: 'navigate',
+        title: checked.dangerous ? 'Approve Restricted Scheme?' : 'Navigate Browser?',
+        message: checked.dangerous
+          ? `WARNING: Restricted URL scheme (${checked.scheme}//).\n\nTarget URL:\n${checked.url}`
+          : `Allow ${runtime.agentName} to navigate to:\n\n${checked.url}`,
+        url: checked.url,
+        dangerous: checked.dangerous
+      });
+      if (!approved) throw new Error('Navigation cancelled by user');
+    }
     ensureActive();
 
     if (runtime.driver) {
@@ -533,6 +539,7 @@
 
     const providerId = options && typeof options.providerId === 'string' ? options.providerId : '';
     const agentName = options && options.agentName ? String(options.agentName) : 'Quantum Agent';
+    const allowAll = !!(options && options.allowAll);
 
     try {
       if (toolName === 'close') {
@@ -544,14 +551,15 @@
       if (!runtime.active) {
         await startSession({
           agentName,
-          reason: `AI requested browser tool: ${toolName}`
+          reason: `AI requested browser tool: ${toolName}`,
+          allowAll
         });
       }
 
       let raw;
       switch (toolName) {
         case 'navigate':
-          raw = await navigate(args.url);
+          raw = await navigate(args.url, { allowAll });
           break;
         case 'screenshot':
           raw = await screenshot();

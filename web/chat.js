@@ -8,6 +8,18 @@
   const MAX_SESSIONS = 60;
   const MAX_MESSAGES = 200;
   const MAX_CONTEXT_CHARS = 9000;
+  const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
+  const MAX_TEXT_BYTES = 200 * 1024;
+  const TEXT_FILE_RE = /\.(txt|md|markdown|json|jsonc|js|mjs|cjs|ts|tsx|jsx|py|html|htm|css|scss|csv|yml|yaml|xml|sh|bash|zsh|java|kt|kts|gradle|sql|toml|ini|cfg|conf|log|env|gitignore|dockerfile)$/i;
+
+  const AGENT_CHIPS = [
+    { id: 'antigravity', providerId: 'agy-cli', name: 'Antigravity', harness: true, cliEnv: 'agyCli', authEnv: 'agyAuthed' },
+    { id: 'claude', providerId: 'claude-cli', name: 'Claude', harness: true, cliEnv: 'claudeCli', authEnv: 'claudeAuthed' },
+    { id: 'opencode', providerId: 'opencode-cli', name: 'OpenCode', harness: true, cliEnv: 'opencodeCli', authEnv: 'opencodeCli' },
+    { id: 'codex', providerId: 'codex-cli', name: 'Codex', harness: true, cliEnv: 'codexCli', authEnv: 'codexAuthed' },
+    { id: 'deepseek', providerId: 'deepseek', name: 'DeepSeek', harness: false }
+  ];
+  const EFFORT_LEVELS = ['default', 'low', 'medium', 'high'];
 
   const $ = (sel, root = document) => root.querySelector(sel);
   const esc = (value = '') => String(value).replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
@@ -23,7 +35,9 @@
     projectId: null,
     sessions: [],
     activeId: null,
-    prefs: { useContext: true, plan: false, reasoning: 'auto', auto: true },
+    prefs: { useContext: true, plan: false, reasoning: 'auto', auto: true, allowAll: false, effort: 'default', thinking: true },
+    attachments: [],
+    speech: null,
     renderTimer: null,
     chatPinnedBottom: true
   };
@@ -58,7 +72,16 @@
 
   function loadPrefs() {
     const prefs = readJson(PREFS_KEY, null);
-    return { useContext: true, plan: false, reasoning: 'auto', auto: true, ...(prefs && typeof prefs === 'object' ? prefs : {}) };
+    return {
+      useContext: true,
+      plan: false,
+      reasoning: 'auto',
+      auto: true,
+      allowAll: false,
+      effort: 'default',
+      thinking: true,
+      ...(prefs && typeof prefs === 'object' ? prefs : {})
+    };
   }
 
   function savePrefs() {
@@ -85,6 +108,7 @@
     };
     runtime.sessions.unshift(session);
     setActive(session.id);
+    runtime.attachments = [];
     saveSessions();
     render();
     if (!quiet) {
@@ -216,19 +240,93 @@
     return meta ? meta.name : providerId;
   }
 
+  function providerSupportsVision(providerId) {
+    try {
+      const meta = window.PDLProviders?.getProviderMeta?.(providerId);
+      return Array.isArray(meta?.capabilities) && meta.capabilities.includes('vision');
+    } catch { return false; }
+  }
+
+  function agentChipStatus(def) {
+    let env = {};
+    try { env = window.QLHarnesses?.getEnvStatus?.() || {}; } catch { env = {}; }
+    let state = null;
+    try { state = window.PDLProviders?.getProviderState?.(def.providerId) || null; } catch { state = null; }
+    if (def.harness) {
+      const hasEnv = env && (typeof env[def.authEnv] === 'boolean' || typeof env[def.cliEnv] === 'boolean');
+      if (env[def.authEnv] === true) return 'ready';
+      if (env[def.cliEnv] === true) return 'auth';
+      if (state && state.connected) return 'ready';
+      if (hasEnv) return 'missing';
+      if (state) return 'auth';
+      return 'missing';
+    }
+    if (!state) {
+      try {
+        const meta = window.PDLProviders?.getProviderMeta?.(def.providerId);
+        return meta ? 'auth' : 'missing';
+      } catch { return 'missing'; }
+    }
+    if (state.connected) return 'ready';
+    return 'auth';
+  }
+
+  function updateAgentChips(activeProviderId = '') {
+    const chips = document.querySelectorAll ? document.querySelectorAll('[data-agent-chip]') : [];
+    Array.from(chips || []).forEach((chip) => {
+      const def = AGENT_CHIPS.find((item) => item.id === chip.dataset.agentChip);
+      if (!def) return;
+      const status = agentChipStatus(def);
+      chip.dataset.status = status;
+      const active = !!activeProviderId && activeProviderId === def.providerId;
+      chip.classList.toggle('is-active', active);
+      chip.setAttribute('aria-selected', String(active));
+      chip.title = `${def.name} · ${status === 'ready' ? 'Ready' : status === 'auth' ? 'Sign-in required' : 'Not installed'}`;
+    });
+  }
+
+  function updateTopStatus(target, connectedCount) {
+    const dot = $('#aiTopStatusDot');
+    const text = $('#aiTopStatusText');
+    if (dot) {
+      dot.classList.remove('ok', 'warn', 'busy');
+      dot.classList.add(target ? 'ok' : 'warn');
+    }
+    if (text) {
+      text.textContent = target
+        ? `Ready · ${providerLabel(target.providerId)}`
+        : connectedCount > 0 ? 'Choose model' : 'Setup needed';
+    }
+  }
+
   async function updateModelPill() {
     const pill = $('#aiModelPill');
-    if (!pill) return;
     const target = await currentTarget();
-    if (target) {
-      pill.classList.remove('needs-setup');
-      pill.innerHTML = `<span class="dot ok"></span><span class="model-pill-text">${esc(providerLabel(target.providerId))} · ${esc(target.model)}</span><svg class="ico"><use href="#i-chevron"/></svg>`;
-    } else {
-      const connected = await window.PDLProviders.getConnectedProviders();
-      pill.classList.toggle('needs-setup', connected.length === 0);
-      pill.innerHTML = `<span class="dot warn"></span><span class="model-pill-text">${connected.length ? 'Choose model' : 'Connect a provider'}</span><svg class="ico"><use href="#i-chevron"/></svg>`;
+    const connected = (await window.PDLProviders.getConnectedProviders?.().catch(() => [])) || [];
+    if (pill) {
+      if (target) {
+        pill.classList.remove('needs-setup');
+        pill.innerHTML = `<span class="dot ok"></span><span class="model-pill-text">${esc(providerLabel(target.providerId))} · ${esc(target.model)}</span><svg class="ico"><use href="#i-chevron"/></svg>`;
+      } else {
+        pill.classList.toggle('needs-setup', connected.length === 0);
+        pill.innerHTML = `<span class="dot warn"></span><span class="model-pill-text">${connected.length ? 'Choose model' : 'Connect a provider'}</span><svg class="ico"><use href="#i-chevron"/></svg>`;
+      }
     }
-    const usage = window.PDLProviders.getUsage();
+    const composerModel = $('#aiComposerModel');
+    if (composerModel) {
+      const dot = composerModel.querySelector('.dot');
+      if (dot) {
+        dot.classList.toggle('ok', !!target);
+        dot.classList.toggle('warn', !target);
+      }
+    }
+    const composerModelText = $('#aiComposerModelText');
+    if (composerModelText) {
+      composerModelText.textContent = target ? `${providerLabel(target.providerId)} · ${target.model}` : 'Choose model';
+    }
+    updateTopStatus(target, connected.length);
+    updateAgentChips(target?.providerId || '');
+    const usage = window.PDLProviders.getUsage?.() || {};
     const usagePill = $('#aiUsagePill');
     if (usagePill) {
       const tokens = (usage.promptTokens || 0) + (usage.completionTokens || 0);
@@ -237,10 +335,7 @@
       usagePill.title = `Estimated current-chat context usage: ${context.percent}% (${formatTokens(context.tokens)} / ${formatTokens(context.limit)} tokens) · ${usage.requests || 0} requests · ${formatTokens(tokens)} total provider tokens`;
     }
     const badge = $('#aiConnBadge');
-    if (badge) {
-      const connected = await window.PDLProviders.getConnectedProviders();
-      badge.textContent = `${connected.length} connected`;
-    }
+    if (badge) badge.textContent = `${connected.length} connected`;
   }
 
   function formatTokens(value) {
@@ -270,16 +365,174 @@
 
   function renderAssistantControls() {
     const plan = $('#aiPlanBtn');
-    const reason = $('#aiReasonBtn');
-    const auto = $('#aiAutoBtn');
     if (plan) {
-      plan.classList.toggle('is-active', !!runtime.prefs.plan);
-      plan.textContent = runtime.prefs.plan ? '◉ Plan: On' : '◉ Plan';
+      const isPlan = !!runtime.prefs.plan;
+      plan.classList.toggle('is-plan', isPlan);
+      plan.classList.toggle('is-active', !isPlan);
+      plan.setAttribute('aria-pressed', String(isPlan));
+      plan.textContent = isPlan ? 'Plan' : 'Build';
+      plan.title = isPlan ? 'Plan mode — tap to switch to Build mode' : 'Build mode — tap to switch to Plan mode';
     }
-    if (reason) reason.textContent = `◈ Reasoning: ${String(runtime.prefs.reasoning || 'auto').replace(/^./, (c) => c.toUpperCase())}`;
-    if (auto) {
-      auto.classList.toggle('is-active', runtime.prefs.auto !== false);
-      auto.textContent = runtime.prefs.auto === false ? '✓ Auto: Off' : '✓ Auto';
+    const allow = $('#aiAllowAllBtn');
+    if (allow) {
+      const on = !!runtime.prefs.allowAll;
+      allow.classList.toggle('is-warning', on);
+      allow.dataset.tone = on ? 'warning' : '';
+      allow.setAttribute('aria-pressed', String(on));
+      allow.textContent = on ? '⚠ Allow all' : 'Allow all';
+      allow.title = on
+        ? 'Allow all is ON: safe actions run without approval dialogs. Dangerous commands and blocked URL schemes are still refused.'
+        : 'Allow all is OFF: approval dialogs are shown for risky actions';
+    }
+    const effortBtn = $('#aiEffortBtn');
+    if (effortBtn) {
+      const effort = EFFORT_LEVELS.includes(runtime.prefs.effort) ? runtime.prefs.effort : 'default';
+      const label = effort === 'default' ? 'Default' : effort.charAt(0).toUpperCase() + effort.slice(1);
+      effortBtn.textContent = `Effort · ${label}`;
+      effortBtn.classList.toggle('is-active', effort !== 'default');
+      effortBtn.setAttribute('aria-pressed', String(effort !== 'default'));
+      effortBtn.dataset.effort = effort;
+      effortBtn.title = `Reasoning effort: ${label}`;
+    }
+    const thinkBtn = $('#aiThinkingBtn');
+    if (thinkBtn) {
+      const on = runtime.prefs.thinking !== false;
+      thinkBtn.classList.toggle('is-active', on);
+      thinkBtn.setAttribute('aria-pressed', String(on));
+      thinkBtn.textContent = on ? '✧ Thinking' : '✧ Thinking off';
+      thinkBtn.title = on ? 'Thinking blocks are captured and shown' : 'Thinking blocks are hidden and not captured';
+    }
+  }
+
+  function renderAttachPreview() {
+    const preview = $('#aiAttachPreview');
+    if (!preview) return;
+    const atts = Array.isArray(runtime.attachments) ? runtime.attachments : [];
+    preview.hidden = atts.length === 0;
+    if (!atts.length) { preview.innerHTML = ''; return; }
+    preview.innerHTML = atts.map((att) => {
+      const icon = att.kind === 'image'
+        ? `<img src="${esc(att.dataUrl)}" alt="${esc(att.name)}" />`
+        : `<span class="ai-attach-file-ico">${esc(String(att.name.split('.').pop() || 'file').slice(0, 4).toUpperCase())}</span>`;
+      return `<span class="ai-attach-chip" data-attach-id="${esc(att.id)}">${icon}<span class="ai-attach-chip-name">${esc(att.name)}</span><button type="button" class="ai-attach-remove" data-remove-attach="${esc(att.id)}" aria-label="Remove attachment">✕</button></span>`;
+    }).join('');
+  }
+
+  function readFileDataUrl(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read file'));
+      reader.readAsDataURL(file);
+    });
+  }
+
+  function readFileText(file) {
+    return new Promise((resolve, reject) => {
+      const reader = new FileReader();
+      reader.onload = () => resolve(String(reader.result || ''));
+      reader.onerror = () => reject(new Error('Could not read file'));
+      reader.readAsText(file);
+    });
+  }
+
+  async function addAttachmentFiles(fileList) {
+    const files = Array.from(fileList || []);
+    if (!files.length) return;
+    if (typeof FileReader === 'undefined') { toast('File attachments are not supported in this browser.'); return; }
+    for (const file of files) {
+      const name = String(file?.name || 'file');
+      const type = String(file?.type || '');
+      try {
+        if (/^image\//i.test(type)) {
+          if (Number(file.size) > MAX_IMAGE_BYTES) { toast(`${name} is too large (images max 6 MB).`); continue; }
+          const dataUrl = await readFileDataUrl(file);
+          runtime.attachments.push({ id: uid('att'), kind: 'image', name, mime: type || 'image/png', dataUrl, size: Number(file.size) || 0 });
+        } else if (/^text\//i.test(type) || /^application\/(json|xml|javascript|x-yaml)/i.test(type) || TEXT_FILE_RE.test(name)) {
+          if (Number(file.size) > MAX_TEXT_BYTES) { toast(`${name} is too large (text files max 200 KB).`); continue; }
+          const text = await readFileText(file);
+          runtime.attachments.push({ id: uid('att'), kind: 'file', name, mime: type || 'text/plain', text: text.slice(0, MAX_TEXT_BYTES), size: Number(file.size) || 0 });
+        } else {
+          toast(`Unsupported file type: ${name}`);
+        }
+      } catch (error) {
+        toast(error?.message || `Could not read ${name}`);
+      }
+    }
+    renderAttachPreview();
+    const images = runtime.attachments.filter((a) => a.kind === 'image').length;
+    if (images) {
+      const target = await currentTarget();
+      if (target && !providerSupportsVision(target.providerId)) {
+        toast(`${providerLabel(target.providerId)} does not support vision — images will be omitted when sent.`);
+      }
+    }
+  }
+
+  function getSpeechRecognition() {
+    if (typeof window === 'undefined') return null;
+    return window.SpeechRecognition || window.webkitSpeechRecognition || null;
+  }
+
+  function updateMicUi(listening) {
+    const btn = $('#aiMicBtn');
+    if (!btn) return;
+    btn.classList.toggle('is-listening', !!listening);
+    btn.setAttribute('aria-pressed', String(!!listening));
+    btn.title = listening ? 'Listening… tap to stop' : 'Voice to text';
+  }
+
+  function stopVoiceInput() {
+    if (runtime.speech) {
+      try { runtime.speech.stop(); } catch { /* ignore */ }
+      runtime.speech = null;
+    }
+    updateMicUi(false);
+  }
+
+  function toggleVoiceInput() {
+    const Ctor = getSpeechRecognition();
+    if (!Ctor) {
+      toast('Voice input is not supported in this browser. Type your message instead.');
+      return;
+    }
+    if (runtime.speech) { stopVoiceInput(); return; }
+    try {
+      const rec = new Ctor();
+      rec.lang = (typeof navigator !== 'undefined' && navigator.language) || 'en-US';
+      rec.interimResults = true;
+      rec.continuous = false;
+      const input = $('#aiChatInput');
+      const base = input ? String(input.value || '') : '';
+      rec.onresult = (event) => {
+        let transcript = '';
+        const results = event?.results || [];
+        for (let i = event?.resultIndex || 0; i < results.length; i += 1) {
+          transcript += results[i]?.[0]?.transcript || '';
+        }
+        const field = $('#aiChatInput');
+        if (field) {
+          field.value = `${base}${base && !/\s$/.test(base) ? ' ' : ''}${transcript}`;
+          autoGrow(field);
+        }
+      };
+      rec.onerror = (event) => {
+        const code = event?.error || '';
+        if (code === 'not-allowed' || code === 'service-not-allowed') toast('Microphone permission is required for voice input.');
+        else if (code && code !== 'aborted' && code !== 'no-speech') toast(`Voice input error: ${code}`);
+        stopVoiceInput();
+      };
+      rec.onend = () => {
+        runtime.speech = null;
+        updateMicUi(false);
+      };
+      runtime.speech = rec;
+      rec.start();
+      updateMicUi(true);
+    } catch (error) {
+      runtime.speech = null;
+      updateMicUi(false);
+      toast('Voice input could not start.');
     }
   }
 
@@ -289,6 +542,7 @@
     if (!runtime.mounted) return;
     renderThread();
     renderComposer();
+    renderAttachPreview();
     renderAssistantControls();
     updateModelPill();
     renderContextChip();
@@ -360,10 +614,18 @@
     }
   }
 
+  function userAttachmentsHtml(attachments) {
+    if (!Array.isArray(attachments) || !attachments.length) return '';
+    const items = attachments.map((att) => att.kind === 'image'
+      ? `<span class="ai-user-att" title="${esc(att.name)}"><img src="${esc(att.dataUrl)}" alt="${esc(att.name)}" /></span>`
+      : `<span class="ai-user-att" title="${esc(att.name)}"><span>${esc(att.name)}</span></span>`).join('');
+    return `<div class="ai-user-attachments">${items}</div>`;
+  }
+
   function userMessageHtml(message) {
     return `
       <div class="ai-msg user" data-mid="${esc(message.id)}">
-        <div class="ai-bubble user-bubble">${escapeText(message.text)}</div>
+        <div class="ai-bubble user-bubble">${escapeText(message.text)}${userAttachmentsHtml(message.attachments)}</div>
         <div class="ai-meta">${esc(timeLabel(message.at))}</div>
       </div>`;
   }
@@ -380,10 +642,23 @@
     try { return JSON.stringify(result).slice(0, 240); } catch { return 'result'; }
   }
 
+  function toolStatusIcon(status) {
+    if (status === 'running' || status === 'pending' || status === 'requesting') {
+      return '<span class="ai-tool-ico"><span class="ai-tool-spinner" aria-hidden="true"></span></span>';
+    }
+    if (status === 'done') return '<span class="ai-tool-ico"><span class="ai-tool-check" aria-hidden="true">✓</span></span>';
+    if (status === 'error' || status === 'denied' || status === 'blocked' || status === 'stopped') {
+      return '<span class="ai-tool-ico"><span class="ai-tool-fail" aria-hidden="true">✕</span></span>';
+    }
+    return '<span class="ai-tool-ico"><span class="ai-tool-wait" aria-hidden="true">•</span></span>';
+  }
+
   function toolEventsHtml(events) {
     if (!Array.isArray(events) || !events.length) return '';
     const rows = events.map((ev) => {
       const status = ev.status || 'pending';
+      const running = status === 'running' || status === 'pending' || status === 'requesting';
+      const isRun = !!ev.command || ev.name === 'run';
       const approval = ev.approval === 'requesting'
         ? 'awaiting approval'
         : ev.approval === 'denied'
@@ -393,31 +668,70 @@
             : ev.approval === 'approved'
               ? 'approved'
               : '';
-      const label = ev.error || `${status}${approval && approval !== status ? ` · ${approval}` : ''}`;
+      let label = isRun ? (running ? 'Running command' : status === 'done' ? 'Command finished' : 'Command failed') : String(ev.name || 'tool');
+      if (!isRun && running) label = `Running ${label}…`;
+      if (ev.error && status === 'error') label = isRun ? `Command failed${ev.exitCode != null ? ` · exit ${ev.exitCode}` : ''}` : `${ev.name || 'tool'} failed`;
+      if (status === 'denied') label = `${ev.name || 'tool'} denied`;
+      if (status === 'stopped') label = `${ev.name || 'tool'} stopped`;
+      const briefParts = [];
+      if (running && approval === 'awaiting approval') briefParts.push('awaiting approval');
+      if (!running && ev.command) briefParts.push(String(ev.command));
+      else if (!running && ev.error) briefParts.push(String(ev.error));
+      else if (!running && ev.resultSummary) briefParts.push(String(ev.resultSummary));
+      else if (!running && ev.args && typeof ev.args.url === 'string') briefParts.push(ev.args.url);
+      else if (!running && approval) briefParts.push(approval);
+      const brief = briefParts.join(' · ').replace(/\s+/g, ' ').slice(0, 120);
       const args = (() => { try { return JSON.stringify(ev.args || {}); } catch { return '{}'; } })();
+      const body = [];
+      if (ev.command) {
+        body.push(`<div><span class="ai-tool-k">Command</span><pre class="ai-tool-command">${esc(ev.command)}</pre></div>`);
+      }
+      if (ev.name && ev.name !== 'run') {
+        body.push(`<div><span class="ai-tool-k">Arguments</span><pre class="ai-tool-args">${esc(args.slice(0, 1200))}</pre></div>`);
+      }
+      if (ev.output != null && ev.output !== '') {
+        body.push(`<div><span class="ai-tool-k">Output</span><pre class="ai-tool-output">${esc(String(ev.output).slice(0, 6000))}</pre></div>`);
+      } else if (ev.resultSummary) {
+        body.push(`<div><span class="ai-tool-k">Result</span><pre class="ai-tool-output">${esc(String(ev.resultSummary).slice(0, 1200))}</pre></div>`);
+      }
+      if (ev.liveOutput) {
+        body.push(`<div><span class="ai-tool-k">Live output</span><pre class="ai-tool-live">${esc(String(ev.liveOutput).slice(0, 1200))}</pre></div>`);
+      }
+      if (ev.error) {
+        body.push(`<div><span class="ai-tool-k">Error</span><pre class="ai-tool-error">${esc(String(ev.error).slice(0, 1200))}</pre></div>`);
+      }
+      if (ev.truncated) body.push('<div class="muted">Output truncated at 1 MB</div>');
+      if (!body.length) body.push('<div class="muted">No details</div>');
       return `
-        <div class="ai-tool" data-tool-status="${esc(status)}">
-          <div class="ai-tool-head">
-            <span class="ai-tool-name">${esc(ev.name || 'tool')}</span>
-            <span class="ai-tool-status">${esc(label)}</span>
-          </div>
-          <div class="ai-tool-args">${esc(args.slice(0, 180))}</div>
-          ${ev.resultSummary ? `<div class="ai-tool-result">${esc(String(ev.resultSummary).slice(0, 240))}</div>` : ''}
-        </div>`;
+        <details class="ai-tool-card" data-tool-id="${esc(ev.id || '')}" data-tool-status="${esc(status)}"${ev.expanded ? ' open' : ''}>
+          <summary class="ai-tool-summary">
+            ${toolStatusIcon(status)}
+            <span class="ai-tool-label">${esc(label)}</span>
+            <span class="ai-tool-brief">${esc(brief)}</span>
+            <svg class="ico ai-tool-chev"><use href="#i-chevron"/></svg>
+          </summary>
+          <div class="ai-tool-body">${body.join('')}</div>
+        </details>`;
     }).join('');
-    return `<div class="ai-tools" aria-label="Browser tool activity">${rows}</div>`;
+    return `<div class="ai-tools" aria-label="Tool activity">${rows}</div>`;
+  }
+
+  function reasoningHtml(message) {
+    if (runtime.prefs.thinking === false) return '';
+    if (!message || !message.reasoning) return '';
+    const chars = message.reasoning.length;
+    const title = message.streaming ? 'Thinking…' : 'Thought';
+    return `<details class="ai-reason ai-think"><summary><span class="ai-think-glyph">✧</span> ${title} · ${chars} chars</summary><pre>${esc(message.reasoning)}</pre></details>`;
   }
 
   function assistantMessageHtml(message, isLast) {
     const hasText = !!message.text;
     const body = hasText
       ? md(message.text)
-      : message.streaming
+      : message.streaming && message.kind !== 'terminal'
         ? typingHtml()
         : '';
-    const reasoning = message.reasoning
-      ? `<details class="ai-reason"><summary>Reasoning (${formatTokens(message.reasoning.length)} chars)</summary><pre>${esc(message.reasoning)}</pre></details>`
-      : '';
+    const reasoning = reasoningHtml(message);
     const tools = toolEventsHtml(message.toolEvents);
     const error = message.error
       ? `<div class="ai-error">${esc(String(message.error).slice(0, 700))}${message.setupCli
@@ -469,9 +783,11 @@
   }
 
   function renderContextChip() {
+    const name = projectName();
+    const topLabel = $('#aiTopProjectLabel');
+    if (topLabel) topLabel.textContent = name || 'Select project';
     const chip = $('#aiCtxBtn');
     if (!chip) return;
-    const name = projectName();
     const on = runtime.prefs.useContext && !!runtime.projectId;
     chip.classList.toggle('is-active', on);
     chip.title = on ? `Project context attached: ${name}` : 'Attach project files as context';
@@ -499,17 +815,22 @@
     const node = document.querySelector(`[data-mid="${message.id}"]`);
     const bubble = node?.querySelector('[data-bubble]');
     if (!node || !bubble) { renderThread(); return; }
-    bubble.innerHTML = (message.text ? md(message.text) : typingHtml());
-    if (message.reasoning) {
+    bubble.innerHTML = (message.text ? md(message.text) : (message.kind === 'terminal' ? '' : typingHtml()));
+    if (message.reasoning && runtime.prefs.thinking !== false) {
       let reason = node.querySelector('.ai-reason');
       if (!reason) {
         reason = document.createElement('details');
-        reason.className = 'ai-reason';
-        reason.innerHTML = '<summary>Reasoning</summary><pre></pre>';
+        reason.className = 'ai-reason ai-think';
+        reason.innerHTML = '<summary><span class="ai-think-glyph">✧</span> <span class="ai-think-label"></span></summary><pre></pre>';
         node.insertBefore(reason, bubble);
       }
+      const summary = reason.querySelector('summary');
+      if (summary) summary.innerHTML = `<span class="ai-think-glyph">✧</span> Thinking… · ${message.reasoning.length} chars`;
       const pre = reason.querySelector('pre');
       if (pre) pre.textContent = message.reasoning;
+    } else if (runtime.prefs.thinking === false) {
+      const reason = node.querySelector('.ai-reason');
+      if (reason) reason.remove();
     }
     const scroll = $('#aiChatScroll');
     if (scroll) {
@@ -542,15 +863,42 @@
 
   /* ---------------- sending / streaming ---------------- */
 
-  async function buildHistory(session) {
-    const usable = (session.messages || []).filter((m) => (m.role === 'user' || m.role === 'assistant') && m.text);
+  function contentForMessage(message, vision = false) {
+    const atts = Array.isArray(message?.attachments) ? message.attachments : [];
+    if (!atts.length) return String(message?.text || '');
+    const parts = [];
+    if (message.text) parts.push({ type: 'text', text: String(message.text) });
+    for (const att of atts) {
+      if (!att) continue;
+      if (att.kind === 'image') {
+        if (vision && att.dataUrl) parts.push({ type: 'image_url', image_url: { url: att.dataUrl } });
+        else parts.push({ type: 'text', text: `[Image attachment "${att.name || 'image'}" omitted: the active model does not support vision.]` });
+      } else if (att.kind === 'file') {
+        parts.push({ type: 'text', text: `Attached file: ${att.name || 'file'}\n\n${String(att.text || '').slice(0, MAX_TEXT_BYTES)}` });
+      }
+    }
+    if (!parts.length) return String(message?.text || '');
+    return parts;
+  }
+
+  function mergeHistoryContent(prevContent, nextContent) {
+    const toParts = (content) => (Array.isArray(content)
+      ? content
+      : [{ type: 'text', text: String(content == null ? '' : content) }]);
+    if (typeof prevContent === 'string' && typeof nextContent === 'string') return `${prevContent}\n\n${nextContent}`;
+    return [...toParts(prevContent), { type: 'text', text: '\n\n' }, ...toParts(nextContent)];
+  }
+
+  async function buildHistory(session, { vision = false } = {}) {
+    const usable = (session.messages || []).filter((m) => (m.role === 'user' || m.role === 'assistant')
+      && (m.text || (Array.isArray(m.attachments) && m.attachments.length)));
     const windowed = usable.slice(-20);
     const merged = [];
     for (const message of windowed) {
       const role = message.role;
-      const content = message.text;
+      const content = role === 'user' ? contentForMessage(message, vision) : String(message.text || '');
       const prev = merged[merged.length - 1];
-      if (prev && prev.role === role) prev.content += `\n\n${content}`;
+      if (prev && prev.role === role) prev.content = mergeHistoryContent(prev.content, content);
       else merged.push({ role, content });
     }
     return merged;
@@ -589,6 +937,15 @@
     const line = String(command || '').trim();
     if (!line) return { ok: false, error: 'Usage: /run <command>' };
     if (runtime.busy) return { ok: false, error: 'Still generating. Stop the current response first.' };
+    if (!window.PDLTerminal?.runCommand) {
+      toast('Native Linux is unavailable');
+      return { ok: false, error: 'Native Linux is unavailable' };
+    }
+    const allowed = await window.PDLSettings?.gateCommand?.(line, { allowAll: !!runtime.prefs.allowAll });
+    if (allowed === false) {
+      toast('Command blocked by your permission policy');
+      return { ok: false, error: 'Command blocked by your permission policy' };
+    }
     const session = currentSession();
     session.messages.push({ id: uid('m'), role: 'user', text: 'Run in Ubuntu: `' + line + '`', at: Date.now() });
     autoTitle(session, line);
@@ -605,22 +962,38 @@
       provider: '',
       model: '',
       kind: 'terminal',
-      streaming: true
+      streaming: true,
+      toolEvents: [{
+        id: uid('tool'),
+        name: 'run',
+        command: line,
+        args: {},
+        status: 'running',
+        approval: 'approved',
+        round: 0,
+        expanded: false
+      }]
     };
     session.messages.push(assistant);
     render();
     scrollToBottom();
 
+    const ev = assistant.toolEvents[0];
     window.dispatchEvent(new CustomEvent('pdl:navigate', { detail: { view: 'terminal' } }));
     try { window.PDLTerminal?.open(); } catch { /* ignore */ }
     try {
       const result = await window.PDLTerminal.runCommand(line, { echo: true });
-      assistant.text = '```\n' + (result.output || '(no output)') + '\n```\n\nExit code **' + result.code + '**'
-        + (result.truncated ? ' · output truncated at 1 MB' : '')
-        + (result.ms ? ` · ${Math.round(result.ms / 100) / 10}s` : '');
+      ev.status = result?.code === 0 ? 'done' : 'error';
+      ev.exitCode = Number(result?.code) || 0;
+      ev.output = String(result?.output == null ? '' : result.output) || '(no output)';
+      ev.resultSummary = summarizeToolResult(ev.output);
+      if (result?.truncated) ev.truncated = true;
+      if (result?.ms) ev.ms = result.ms;
+      if (ev.status === 'error') ev.error = `Exit code ${ev.exitCode}`;
     } catch (error) {
-      assistant.text = 'The command did not run.';
-      assistant.error = error && error.message ? error.message : String(error);
+      ev.status = 'error';
+      ev.error = error && error.message ? error.message : String(error);
+      assistant.error = ev.error;
     }
     assistant.streaming = false;
     touch(session);
@@ -659,8 +1032,18 @@
     }
 
     const session = currentSession();
+    const vision = providerSupportsVision(target.providerId);
     if (appendUser) {
-      session.messages.push({ id: uid('m'), role: 'user', text, at: Date.now() });
+      const attachments = Array.isArray(runtime.attachments) ? runtime.attachments.slice() : [];
+      runtime.attachments = [];
+      renderAttachPreview();
+      const imageCount = attachments.filter((a) => a.kind === 'image').length;
+      if (imageCount && !vision) {
+        toast(`${providerLabel(target.providerId)} does not support vision — attached images will be omitted.`);
+      }
+      const userMessage = { id: uid('m'), role: 'user', text, at: Date.now() };
+      if (attachments.length) userMessage.attachments = attachments;
+      session.messages.push(userMessage);
       autoTitle(session, text);
       touch(session);
       saveSessions();
@@ -696,9 +1079,10 @@
       return { ok: false, error: 'Stopped.' };
     }
 
-    const history = await buildHistory(session);
+    const history = await buildHistory(session, { vision });
     const loopMessages = history.map((m) => ({ role: m.role, content: m.content }));
     const tools = browserToolsAvailable() ? window.PDLBrowserAgent.toolDefinitions() : [];
+    const thinkingEnabled = runtime.prefs.thinking !== false;
     let limitReached = false;
 
     try {
@@ -719,11 +1103,14 @@
           maxTokens: 4096,
           temperature: 0.45,
           tools,
+          effort: runtime.prefs.effort || 'default',
+          reasoning: runtime.prefs.reasoning || 'auto',
+          thinking: thinkingEnabled,
           signal: runtime.abort.signal,
           onDelta: (piece, meta = {}) => {
             if (!piece) return;
             if (meta.reasoning) {
-              assistant.reasoning += piece;
+              if (thinkingEnabled) assistant.reasoning += piece;
             } else {
               if (!roundDelta && textBeforeRound) {
                 assistant.text += '\n\n';
@@ -737,7 +1124,7 @@
         });
 
         if (result) {
-          if (result.reasoning && !assistant.reasoning) assistant.reasoning = result.reasoning;
+          if (result.reasoning && thinkingEnabled && !assistant.reasoning) assistant.reasoning = result.reasoning;
           if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
           if (result.modelSwitchedFrom) {
             assistant.modelSwitchedFrom = result.modelSwitchedFrom;
@@ -800,7 +1187,8 @@
             try {
               toolResult = await window.PDLBrowserAgent.executeTool(tc.name, tc.args, {
                 providerId: target.providerId,
-                agentName: 'Quantum AI'
+                agentName: 'Quantum AI',
+                allowAll: !!runtime.prefs.allowAll
               });
             } catch (error) {
               toolResult = { ok: false, error: error?.message || String(error) };
@@ -942,6 +1330,37 @@
     if (window.PDLShell?.closeSheet) window.PDLShell.closeSheet();
   }
 
+  async function selectAgentChip(chipId) {
+    const def = AGENT_CHIPS.find((item) => item.id === chipId);
+    if (!def) return;
+    const status = agentChipStatus(def);
+    if (status !== 'ready') {
+      if (def.harness) {
+        if (window.QLHarnesses?.signInHarness) window.QLHarnesses.signInHarness(def.providerId);
+        else window.QLHarnesses?.openHarnessesSheet?.();
+      } else if (window.PDLStudios?.openProviderSheet) {
+        window.PDLStudios.openProviderSheet(def.providerId);
+      } else {
+        openModelPicker();
+      }
+      return;
+    }
+    let state = null;
+    try { state = window.PDLProviders?.getProviderState?.(def.providerId) || null; } catch { state = null; }
+    let meta = null;
+    try { meta = window.PDLProviders?.getProviderMeta?.(def.providerId) || null; } catch { meta = null; }
+    const saved = window.PDLProviders?.getChatModel?.() || null;
+    const same = saved && saved.providerId === def.providerId;
+    const model = (same && saved.model)
+      || state?.customModel
+      || state?.models?.[0]?.id
+      || meta?.models?.[0]?.id
+      || 'default';
+    try { window.PDLProviders?.saveChatModel?.(def.providerId, model); } catch { /* ignore */ }
+    toast(`${def.name} · ${model}`);
+    render();
+  }
+
   async function openModelPicker() {
     const connected = await window.PDLProviders.getConnectedProviders();
     const saved = window.PDLProviders.getChatModel();
@@ -1057,6 +1476,40 @@
         closeSheet();
         window.dispatchEvent(new CustomEvent('pdl:navigate', { detail: { view: 'profile' } }));
       }
+    };
+  }
+
+  function cycleEffort() {
+    const current = EFFORT_LEVELS.includes(runtime.prefs.effort) ? runtime.prefs.effort : 'default';
+    runtime.prefs.effort = EFFORT_LEVELS[(EFFORT_LEVELS.indexOf(current) + 1) % EFFORT_LEVELS.length];
+    savePrefs();
+    renderAssistantControls();
+    toast(`Effort: ${runtime.prefs.effort}`);
+  }
+
+  function openEffortPicker() {
+    const options = [
+      ['default', 'Default', 'Provider default'],
+      ['low', 'Low', 'Fast, concise reasoning'],
+      ['medium', 'Medium', 'Balanced reasoning budget'],
+      ['high', 'High', 'Deeper reasoning for hard tasks']
+    ];
+    const current = EFFORT_LEVELS.includes(runtime.prefs.effort) ? runtime.prefs.effort : 'default';
+    openSheet('Reasoning effort', `
+      <p class="lede">Effort is passed to providers that support reasoning budgets (for example OpenAI-compatible reasoning_effort or Gemini thinking budget).</p>
+      <div class="picker-models">
+        ${options.map(([id, label, sub]) => `<button type="button" class="picker-model${current === id ? ' is-active' : ''}" data-effort-level="${id}"><span>${label}</span><small>${sub}</small></button>`).join('')}
+      </div>
+    `);
+    const body = $('#sheetBody');
+    if (!body) { cycleEffort(); return; }
+    body.onclick = (event) => {
+      const button = event.target.closest('[data-effort-level]');
+      if (!button) return;
+      runtime.prefs.effort = EFFORT_LEVELS.includes(button.dataset.effortLevel) ? button.dataset.effortLevel : 'default';
+      savePrefs();
+      closeSheet();
+      renderAssistantControls();
     };
   }
 
@@ -1322,8 +1775,16 @@
   function mount() {
     if (runtime.mounted) return;
     runtime.mounted = true;
-    runtime.prefs = { useContext: true, ...loadPrefs() };
+    runtime.prefs = { ...loadPrefs() };
     if (typeof runtime.prefs.useContext !== 'boolean') runtime.prefs.useContext = true;
+    if (typeof runtime.prefs.plan !== 'boolean') runtime.prefs.plan = false;
+    if (typeof runtime.prefs.auto !== 'boolean') runtime.prefs.auto = true;
+    if (typeof runtime.prefs.allowAll !== 'boolean') runtime.prefs.allowAll = false;
+    if (typeof runtime.prefs.thinking !== 'boolean') runtime.prefs.thinking = true;
+    if (!EFFORT_LEVELS.includes(runtime.prefs.effort)) runtime.prefs.effort = 'default';
+    if (!['auto', 'low', 'medium', 'high'].includes(runtime.prefs.reasoning)) runtime.prefs.reasoning = 'auto';
+    runtime.attachments = [];
+    runtime.speech = null;
     runtime.sessions = loadSessions();
     runtime.activeId = localStorage.getItem(ACTIVE_KEY) || null;
     if (!runtime.sessions.length) {
@@ -1341,10 +1802,43 @@
     $('#aiChatInput')?.addEventListener('keydown', handleInputKey);
     $('#aiChatInput')?.addEventListener('input', (event) => autoGrow(event.target));
     $('#aiModelPill')?.addEventListener('click', openModelPicker);
+    $('#aiComposerModel')?.addEventListener('click', openModelPicker);
     $('#aiPlanBtn')?.addEventListener('click', () => {
       runtime.prefs.plan = !runtime.prefs.plan;
       savePrefs();
       renderAssistantControls();
+    });
+    $('#aiAllowAllBtn')?.addEventListener('click', () => {
+      runtime.prefs.allowAll = !runtime.prefs.allowAll;
+      savePrefs();
+      renderAssistantControls();
+      toast(runtime.prefs.allowAll
+        ? 'Allow all ON — safe actions run without dialogs. Dangerous actions stay blocked.'
+        : 'Allow all OFF — approvals required for risky actions.');
+    });
+    $('#aiEffortBtn')?.addEventListener('click', openEffortPicker);
+    $('#aiThinkingBtn')?.addEventListener('click', () => {
+      runtime.prefs.thinking = runtime.prefs.thinking === false;
+      savePrefs();
+      renderAssistantControls();
+      renderThread();
+    });
+    $('#aiAttachBtn')?.addEventListener('click', () => { $('#aiAttachInput')?.click(); });
+    $('#aiAttachInput')?.addEventListener('change', async (event) => {
+      const input = event.target;
+      await addAttachmentFiles(input?.files || []);
+      try { if (input) input.value = ''; } catch { /* ignore */ }
+    });
+    $('#aiAttachPreview')?.addEventListener('click', (event) => {
+      const remove = event.target.closest('[data-remove-attach]');
+      if (!remove) return;
+      runtime.attachments = runtime.attachments.filter((att) => att.id !== remove.dataset.removeAttach);
+      renderAttachPreview();
+    });
+    $('#aiMicBtn')?.addEventListener('click', toggleVoiceInput);
+    $('#aiTopProject')?.addEventListener('click', openProjectPicker);
+    document.querySelectorAll?.('[data-agent-chip]').forEach((chip) => {
+      chip.addEventListener('click', () => { selectAgentChip(chip.dataset.agentChip); });
     });
     $('#aiReasonBtn')?.addEventListener('click', openReasoningPicker);
     $('#aiAutoBtn')?.addEventListener('click', () => {
@@ -1493,20 +1987,55 @@
         const code = block?.querySelector('pre code')?.textContent || '';
         if (!code.trim()) return;
         if (!window.PDLTerminal?.runCommand) { toast('Native Linux is unavailable'); return; }
-        const allowed = await window.PDLSettings?.gateCommand?.(code.trim());
+        const allowed = await window.PDLSettings?.gateCommand?.(code.trim(), { allowAll: !!runtime.prefs.allowAll });
         if (allowed === false) { toast('Command blocked by your permission policy'); return; }
         const original = run.textContent;
         run.disabled = true;
         run.textContent = 'Running…';
+        const msgNode = run.closest('.ai-msg');
+        const msgId = msgNode?.dataset.mid || '';
+        const session = active();
+        const owner = session?.messages.find((m) => m.id === msgId);
+        const card = {
+          id: uid('tool'),
+          name: 'run',
+          command: code.trim(),
+          args: {},
+          status: 'running',
+          approval: 'approved',
+          round: 0,
+          expanded: false
+        };
+        if (owner) {
+          if (!Array.isArray(owner.toolEvents)) owner.toolEvents = [];
+          owner.toolEvents.push(card);
+          saveSessions();
+          renderThread();
+          scrollToBottom();
+        }
         window.dispatchEvent(new CustomEvent('pdl:navigate', { detail: { view: 'terminal' } }));
         try { window.PDLTerminal.open(); } catch { /* ignore */ }
         try {
           const result = await window.PDLTerminal.runCommand(code.trim(), { echo: true });
+          card.status = result?.code === 0 ? 'done' : 'error';
+          card.exitCode = Number(result?.code) || 0;
+          card.output = String(result?.output == null ? '' : result.output) || '(no output)';
+          card.resultSummary = summarizeToolResult(card.output);
+          if (result?.truncated) card.truncated = true;
+          if (result?.ms) card.ms = result.ms;
+          if (card.status === 'error') card.error = `Exit code ${card.exitCode}`;
           run.textContent = result.code === 0 ? 'Ran ✓' : `Exit ${result.code}`;
           toast(result.code === 0 ? 'Command finished' : `Command exited with code ${result.code}`);
         } catch (error) {
+          card.status = 'error';
+          card.error = error && error.message ? error.message : String(error);
           run.textContent = 'Run failed';
           toast(error && error.message ? error.message : 'Run failed');
+        }
+        if (owner) {
+          saveSessions();
+          renderThread();
+          scrollToBottom();
         }
         run.disabled = false;
         setTimeout(() => { if (run.isConnected) run.textContent = original; }, 3200);
@@ -1521,6 +2050,20 @@
     document.querySelectorAll('[data-ai-tab]').forEach((tab) => {
       tab.addEventListener('click', () => showTab(tab.dataset.aiTab));
     });
+
+    $('#aiChatLog')?.addEventListener('toggle', (event) => {
+      const card = event.target;
+      if (!card || !card.classList || !card.classList.contains('ai-tool-card')) return;
+      const evId = card.dataset?.toolId || '';
+      const msgId = card.closest?.('.ai-msg')?.dataset?.mid || '';
+      if (!evId || !msgId) return;
+      const session = active();
+      const msg = session?.messages.find((m) => m.id === msgId);
+      const tool = msg?.toolEvents?.find((item) => item.id === evId);
+      if (!tool) return;
+      tool.expanded = !!card.open;
+      saveSessions();
+    }, true);
 
     $('#aiChatScroll')?.addEventListener('scroll', (event) => {
       const scroll = event.currentTarget;

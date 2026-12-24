@@ -1205,16 +1205,47 @@
 
   /* ---------------- CLI bridge + safe harness fallback ---------------- */
 
+  function contentToPlainText(content) {
+    if (content == null) return '';
+    if (typeof content === 'string') return content;
+    if (Array.isArray(content)) {
+      return content.map((part) => {
+        if (typeof part === 'string') return part;
+        if (!part || typeof part !== 'object') return '';
+        if (part.type === 'text') return String(part.text || '');
+        if (part.type === 'image_url' || part.type === 'image' || part.inlineData || part.dataUrl) return '[image attachment]';
+        if (typeof part.text === 'string') return part.text;
+        try { return JSON.stringify(part); } catch { return ''; }
+      }).filter(Boolean).join('\n');
+    }
+    try { return typeof content === 'object' ? JSON.stringify(content) : String(content); } catch { return String(content); }
+  }
+
   function buildCliBridgePrompt(messages, system = '') {
     const lines = [];
     if (system) lines.push(`System instructions:\n${system}`);
     for (const m of (messages || [])) {
-      lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`);
+      lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${contentToPlainText(m.content)}`);
     }
     return lines.join('\n\n');
   }
 
-  async function runHarnessWithFallback({ providerId, model, messages, system = '', onDelta = null, signal = null }) {
+  function geminiThinkingConfig({ effort = 'default', thinking = true } = {}) {
+    if (thinking === false) return null;
+    const config = { includeThoughts: true };
+    const level = String(effort || 'default').toLowerCase();
+    if (level === 'low') config.thinkingBudget = 512;
+    else if (level === 'medium') config.thinkingBudget = 2048;
+    else if (level === 'high') config.thinkingBudget = 8192;
+    return config;
+  }
+
+  function openAIReasoningEffort(effort) {
+    const level = String(effort || 'default').toLowerCase();
+    return ['low', 'medium', 'high'].includes(level) ? level : '';
+  }
+
+  async function runHarnessWithFallback({ providerId, model, messages, system = '', onDelta = null, signal = null, effort = 'default', reasoning = 'auto', thinking = true }) {
     const bridge = window.PDLCliBridge;
     const canUseBridge = !!bridge && typeof bridge.sendPrompt === 'function' &&
       (typeof bridge.canUse === 'function' ? bridge.canUse(providerId) : bridge.isAvailable?.());
@@ -1225,6 +1256,9 @@
           cliId: providerId,
           prompt: buildCliBridgePrompt(messages, system),
           model: model || '',
+          effort,
+          reasoning,
+          thinking,
           signal,
           timeoutMs: 180000,
           onDelta: (delta, meta) => {
@@ -1252,12 +1286,12 @@
     if (!window.QLHarnesses?.runPrompt) {
       throw new Error(`${providerId} requires the Android APK Ubuntu environment.`);
     }
-    return window.QLHarnesses.runPrompt({ providerId, model: model || 'default', messages, system, onDelta, signal });
+    return window.QLHarnesses.runPrompt({ providerId, model: model || 'default', messages, system, onDelta, signal, effort, reasoning, thinking });
   }
 
   /* ---------------- non-streaming ---------------- */
 
-  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [] }) {
+  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], effort = 'default', reasoning = 'auto', thinking = true }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -1265,7 +1299,10 @@
         providerId,
         model: model || state.customModel || state.models[0]?.id,
         messages,
-        system
+        system,
+        effort,
+        reasoning,
+        thinking
       });
       recordUsage(providerId, 0, Math.round((res.text || '').length / 4));
       return { ...res, toolCalls: Array.isArray(res.toolCalls) ? res.toolCalls : [] };
@@ -1281,9 +1318,12 @@
 
     if (providerId === 'gemini') {
       const url = `${base}/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(key)}`;
+      const generationConfig = { temperature, maxOutputTokens: maxTokens };
+      const thinkingConfig = geminiThinkingConfig({ effort, thinking });
+      if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
       const payload = {
         contents: buildGeminiContents(safeMessages),
-        generationConfig: { temperature, maxOutputTokens: maxTokens }
+        generationConfig
       };
       if (safeSystem) payload.systemInstruction = { parts: [{ text: safeSystem }] };
       if (safeTools.length) payload.tools = geminiToolSchemas(safeTools);
@@ -1320,6 +1360,8 @@
     const url = `${base}/chat/completions`;
     const allMsgs = buildOpenAIMessages(safeSystem, safeMessages);
     const payload = { model: modelId, messages: allMsgs, temperature, max_tokens: maxTokens };
+    const effortLevel = openAIReasoningEffort(effort);
+    if (effortLevel) payload.reasoning_effort = effortLevel;
     if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
     const res = await window.PDLVault.httpFetch(url, {
       method: 'POST',
@@ -1334,12 +1376,12 @@
     return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage };
   }
 
-  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], skipFallback = false }) {
+  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
     for (const pid of order) {
       try {
-        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature, tools });
+        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking });
         if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
         if (pid !== providerId) out.fallbackFrom = providerId;
         return out;
@@ -1350,7 +1392,7 @@
         const switched = await autoSwitchModel(providerId, model, err);
         if (switched) {
           try {
-            const out = await callSingleProvider({ providerId, model: switched, messages, system, maxTokens, temperature, tools });
+            const out = await callSingleProvider({ providerId, model: switched, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking });
             if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
             out.modelSwitchedFrom = model;
             return out;
@@ -1368,7 +1410,7 @@
 
   /* ---------------- streaming ---------------- */
 
-  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal }) {
+  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, effort = 'default', reasoning = 'auto', thinking = true }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -1378,7 +1420,10 @@
         messages,
         system,
         onDelta,
-        signal
+        signal,
+        effort,
+        reasoning,
+        thinking
       });
       recordUsage(providerId, 0, Math.round((res.text || '').length / 4));
       return { ...res, toolCalls: Array.isArray(res.toolCalls) ? res.toolCalls : [] };
@@ -1398,16 +1443,19 @@
     let usage = {};
     let promptTokens = 0;
     let completionTokens = 0;
-    let reasoning = '';
+    let reasoningText = '';
     let text = '';
     const geminiStreamCalls = [];
     const openaiStreamCalls = [];
     const ollamaStreamCalls = [];
 
     if (providerId === 'gemini') {
+      const generationConfig = { temperature, maxOutputTokens: maxTokens };
+      const thinkingConfig = geminiThinkingConfig({ effort, thinking });
+      if (thinkingConfig) generationConfig.thinkingConfig = thinkingConfig;
       const payload = {
         contents: buildGeminiContents(safeMessages),
-        generationConfig: { temperature, maxOutputTokens: maxTokens }
+        generationConfig
       };
       if (safeSystem) payload.systemInstruction = { parts: [{ text: safeSystem }] };
       if (safeTools.length) payload.tools = geminiToolSchemas(safeTools);
@@ -1435,6 +1483,8 @@
         stream: true,
         stream_options: { include_usage: true }
       };
+      const effortLevel = openAIReasoningEffort(effort);
+      if (effortLevel) payload.reasoning_effort = effortLevel;
       if (safeTools.length) payload.tools = openaiToolSchemas(safeTools);
       url = `${base}/chat/completions`;
       headers = streamHeaders(providerId, key);
@@ -1447,7 +1497,7 @@
     } catch (err) {
       if (err && err.name === 'AbortError') throw err;
       // CORS / fetch failure: retry once through the native bridge or buffered path
-      const fallback = await complete({ providerId, model: modelId, messages, system, maxTokens, temperature, tools, skipFallback: true });
+      const fallback = await complete({ providerId, model: modelId, messages, system, maxTokens, temperature, tools, skipFallback: true, effort, reasoning, thinking });
       if (fallback.text) onDelta(fallback.text, { full: true });
       if (!Array.isArray(fallback.toolCalls)) fallback.toolCalls = [];
       return fallback;
@@ -1493,7 +1543,7 @@
           if (part.text) {
             text += part.text;
             onDelta(part.text, { reasoning: !!part.thought });
-            if (part.thought) reasoning += part.text;
+            if (part.thought) reasoningText += part.text;
           }
           if (part.functionCall) {
             const fc = part.functionCall;
@@ -1514,7 +1564,7 @@
       if (parser === 'ndjson') {
         if (json.message) {
           if (json.message.thinking) {
-            reasoning += json.message.thinking;
+            reasoningText += json.message.thinking;
             onDelta(json.message.thinking, { reasoning: true });
           }
           if (json.message.content) {
@@ -1553,7 +1603,7 @@
       }
       const think = delta.reasoning_content || delta.reasoning || (choice?.message && choice.message.reasoning_content) || '';
       if (think) {
-        reasoning += think;
+        reasoningText += think;
         onDelta(think, { reasoning: true });
       }
       if (Array.isArray(delta.tool_calls)) accumulateOpenAICallChunks(delta.tool_calls);
@@ -1583,7 +1633,7 @@
       if (json) handle(json);
     }
 
-    if (!text && !reasoning && !geminiStreamCalls.length && !openaiStreamCalls.length && !ollamaStreamCalls.length) {
+    if (!text && !reasoningText && !geminiStreamCalls.length && !openaiStreamCalls.length && !ollamaStreamCalls.length) {
       // provider ignored stream=true: parse as a normal completion
       const json = safeJson(fallbackText);
       const bufferText = json?.choices?.[0]?.message?.content || json?.candidates?.[0]?.content?.parts?.map((p) => p.text || '').join('') || json?.message?.content || '';
@@ -1608,10 +1658,10 @@
       completionTokens = usage.candidatesTokenCount || completionTokens;
     }
     recordUsage(providerId, promptTokens, completionTokens);
-    return { text, reasoning, toolCalls: streamToolCalls, providerId, model: modelId, usage };
+    return { text, reasoning: reasoningText, toolCalls: streamToolCalls, providerId, model: modelId, usage };
   }
 
-  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, skipFallback = false }) {
+  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
 
@@ -1627,7 +1677,14 @@
         maxTokens,
         temperature,
         tools,
-        onDelta: (delta, meta) => { if (delta) deltas.push({ delta, meta: meta || {} }); },
+        effort,
+        reasoning,
+        thinking,
+        onDelta: (delta, meta) => {
+          if (!delta) return;
+          if (meta && meta.reasoning && thinking === false) return;
+          deltas.push({ delta, meta: meta || {} });
+        },
         signal
       });
       return { res, deltas };

@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.9';
+  const APP_VERSION = '1.6.0';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -439,15 +439,15 @@
         <p class="set-hint">${mode === 'local' ? 'The bundled PRoot Ubuntu runtime runs bash, Python 3, Node and apt without root.' : 'Commands are sent to your own terminal-server.mjs over a token-authenticated WebSocket.'}</p>
       `)}
       ${card('Terminal bridge (this phone)', `
-        <p>Start the embedded terminal WebSocket server inside PRoot. The server runs from the APK‑bundled <code>terminal-server.mjs</code>.</p>
+        <p>Start the embedded terminal WebSocket server inside PRoot. The APK bundles <code>terminal-server.mjs</code>, copies it to <code>/root/.quantum-lab/terminal-server.mjs</code>, and auto-starts it when <b>This phone</b> is selected.</p>
         <div class="set-actions" id="termBridgeActions">
           ${mode === 'local'
             ? `<button type="button" class="btn ghost sm" data-set-action="term-bridge-start">Start terminal bridge</button>
                <button type="button" class="btn ghost sm" data-set-action="term-bridge-stop" hidden>Stop terminal bridge</button>`
             : ''}
-          <span id="termBridgeStatus" class="muted">${mode === 'local' ? 'Ready' : '—'}</span>
+          <span id="termBridgeStatus" class="muted">${mode === 'local' ? termBridgeStatusLabel() : '—'}</span>
         </div>
-        <p class="muted" id="termBridgeHint">Token from vault • Port 8787 • LAN URL: <code>ws://127.0.0.1:8787/term</code></p>
+        <p class="muted" id="termBridgeHint">${esc(termBridgeHintText())}</p>
       `)}
       ${card('IDE Bridge address', `
         ${field('WebSocket URL', `<input id="setBackendUrl" placeholder="wss://your-server.example.com/term" value="${esc(cfg.url || '')}" autocomplete="off" spellcheck="false" />`)}
@@ -530,68 +530,202 @@
     if (rotate) rotate.disabled = !!st.running;
   }
 
-  async function startTermBridge() {
+  const termBridge = {
+    starting: false,
+    running: false,
+    port: 8787,
+    host: '127.0.0.1',
+    lastError: '',
+    autoAttempted: false,
+    token: ''
+  };
+
+  function parseBridgeJson(raw) {
+    if (raw && typeof raw === 'object') return raw;
+    try { return JSON.parse(String(raw || '{}')); } catch { return null; }
+  }
+
+  function termBridgeSetupMessage(value) {
+    const raw = String(value || '').trim();
+    if (!raw) return 'Terminal bridge could not start.';
+    if (/Install the Ubuntu runtime first/i.test(raw)) return 'Install the Ubuntu runtime first (Linux → Install Linux), then start the terminal bridge.';
+    if (/terminal-server\.mjs|Failed to copy/i.test(raw)) return 'The bundled terminal-server.mjs asset could not be copied from the APK. Reinstall or rebuild the app.';
+    if (/Linux manager not initialized/i.test(raw)) return 'Native Linux is not ready yet. Reopen the app and retry.';
+    if (/Native bridge not available|not a function/i.test(raw)) return 'The terminal bridge is only available in the Android APK with the bundled Ubuntu runtime.';
+    return raw;
+  }
+
+  function termBridgeStatusLabel() {
+    if (termBridge.starting) return 'Starting…';
+    if (termBridge.running) return 'Running';
+    if (termBridge.lastError) return 'Unavailable';
+    return window.PDLNative && typeof window.PDLNative.terminalBridgeStart === 'function' ? 'Stopped' : 'APK only';
+  }
+
+  function termBridgeHintText() {
+    if (termBridge.lastError) {
+      return `Bridge error: ${termBridge.lastError} • Bundled server: /root/.quantum-lab/terminal-server.mjs`;
+    }
+    return `Token from vault • Port ${termBridge.port} • Bundled server: /root/.quantum-lab/terminal-server.mjs • ws://127.0.0.1:${termBridge.port}/term`;
+  }
+
+  function syncTermBridgeUi() {
+    const statusEl = $('#termBridgeStatus');
+    if (statusEl) statusEl.textContent = prefs.servers.mode === 'local' ? termBridgeStatusLabel() : '—';
+    const hint = $('#termBridgeHint');
+    if (hint) hint.textContent = termBridgeHintText();
+    const startBtn = $('[data-set-action="term-bridge-start"]');
+    const stopBtn = $('[data-set-action="term-bridge-stop"]');
+    if (startBtn) startBtn.hidden = termBridge.starting || termBridge.running;
+    if (stopBtn) stopBtn.hidden = !termBridge.running;
+  }
+
+  function applyTermBridgePayload(raw) {
+    const data = parseBridgeJson(raw);
+    if (!data) return null;
+    termBridge.running = !!data.running;
+    if (Number(data.port) >= 1024 && Number(data.port) <= 65535) termBridge.port = Number(data.port);
+    if (data.host) termBridge.host = String(data.host);
+    if (data.error) termBridge.lastError = termBridgeSetupMessage(data.error);
+    else if (termBridge.running) termBridge.lastError = '';
+    termBridge.starting = false;
+    syncTermBridgeUi();
     try {
-      // Try to retrieve token from vault first
+      window.dispatchEvent(new CustomEvent('pdl:terminal-bridge-status', {
+        detail: { running: termBridge.running, port: termBridge.port, host: termBridge.host, error: termBridge.lastError }
+      }));
+    } catch { /* ignore */ }
+    return { ok: data.ok !== false, running: termBridge.running, port: termBridge.port, host: termBridge.host, error: termBridge.lastError };
+  }
+
+  async function refreshTermBridgeStatus() {
+    const native = window.PDLNative;
+    if (!native || typeof native.terminalBridgeStatus !== 'function') return null;
+    try {
+      const data = parseBridgeJson(await native.terminalBridgeStatus());
+      if (!data) return null;
+      termBridge.running = !!data.running;
+      if (Number(data.port) >= 1024 && Number(data.port) <= 65535) termBridge.port = Number(data.port);
+      if (data.host) termBridge.host = String(data.host);
+      if (data.error && !termBridge.running) termBridge.lastError = termBridgeSetupMessage(data.error);
+      else if (termBridge.running) termBridge.lastError = '';
+      syncTermBridgeUi();
+      return data;
+    } catch (err) {
+      termBridge.lastError = termBridgeSetupMessage(err?.message || String(err));
+      syncTermBridgeUi();
+      return null;
+    }
+  }
+
+  async function startTermBridge({ auto = false } = {}) {
+    if (termBridge.running) return { ok: true, running: true, port: termBridge.port, host: termBridge.host };
+    if (termBridge.starting) return { ok: false, pending: true, error: 'Terminal bridge is already starting' };
+    const native = window.PDLNative;
+    if (!native || typeof native.terminalBridgeStart !== 'function') {
+      const error = termBridgeSetupMessage('Native bridge not available');
+      termBridge.lastError = error;
+      syncTermBridgeUi();
+      if (!auto) notify(error);
+      return { ok: false, error, running: false };
+    }
+    termBridge.starting = true;
+    termBridge.lastError = '';
+    syncTermBridgeUi();
+    try {
       let token = '';
       try { token = String(await window.PDLVault?.getSecret?.('term-bridge-token') || ''); } catch { /* ignore */ }
       if (!token) {
-        // Generate a new token and store it in the vault
         token = cryptoRandomToken();
         try { await window.PDLVault?.saveSecret?.('term-bridge-token', token); } catch { /* ignore */ }
       }
-
-      // Get the backend URL from the input
-      const urlInput = $('#setBackendUrl');
-      const backendUrl = urlInput ? (urlInput.value || 'ws://127.0.0.1:8787/term') : 'ws://127.0.0.1:8787/term';
-
-      // Call the native bridge to start the terminal server
-      const result = await window.PDLNative?.terminalBridgeStart?.(token, '8787', '');
-      if (!result) throw new Error('Native bridge not available');
-
-      const data = JSON.parse(result || '{}');
-      if (data.ok) {
-        // Update UI
-        const statusEl = $('#termBridgeStatus');
-        if (statusEl) statusEl.textContent = 'Running';
-        const startBtn = $('[data-set-action="term-bridge-start"]');
-        const stopBtn = $('[data-set-action="term-bridge-stop"]');
-        if (startBtn) startBtn.hidden = true;
-        if (stopBtn) stopBtn.hidden = false;
-        // Auto-fill the IDE bridge address with the token
-        if (urlInput) {
-          urlInput.value = backendUrl;
-          // Also try to set the token in the vault-input if it exists
-          const tokenInput = $('#setBackendToken');
-          if (tokenInput) tokenInput.value = token;
-        }
-        notify('Terminal bridge started');
-      } else {
-        throw new Error(data.error || 'Unknown error');
+      termBridge.token = token;
+      const result = await native.terminalBridgeStart(token, String(termBridge.port), '');
+      const data = parseBridgeJson(result);
+      if (!data) throw new Error('Native terminal bridge returned an empty response');
+      if (data.ok === false || (data.running === false && data.error)) {
+        throw new Error(data.error || 'Terminal bridge did not start');
       }
+      termBridge.starting = false;
+      termBridge.running = data.running !== false;
+      if (Number(data.port) >= 1024 && Number(data.port) <= 65535) termBridge.port = Number(data.port);
+      if (data.host) termBridge.host = String(data.host);
+      if (!termBridge.running) throw new Error(data.error || 'Terminal bridge did not start');
+      termBridge.lastError = '';
+      const urlInput = $('#setBackendUrl');
+      if (urlInput) urlInput.value = `ws://127.0.0.1:${termBridge.port}/term`;
+      const tokenInput = $('#setBackendToken');
+      if (tokenInput && !tokenInput.value) tokenInput.value = token;
+      syncTermBridgeUi();
+      try {
+        window.dispatchEvent(new CustomEvent('pdl:terminal-bridge-status', {
+          detail: { running: true, port: termBridge.port, host: termBridge.host, error: '' }
+        }));
+      } catch { /* ignore */ }
+      if (!auto) notify('Terminal bridge started');
+      return { ok: true, running: true, port: termBridge.port, host: termBridge.host };
     } catch (err) {
-      notify(err?.message || 'Failed to start terminal bridge');
+      const msg = termBridgeSetupMessage(err?.message || String(err));
+      termBridge.starting = false;
+      termBridge.running = false;
+      termBridge.lastError = msg;
+      syncTermBridgeUi();
+      if (!auto) notify(msg);
+      return { ok: false, error: msg, running: false };
     }
   }
 
   async function stopTermBridge() {
-    try {
-      const result = await window.PDLNative?.terminalBridgeStop?.();
-      if (result) {
-        const data = JSON.parse(result || '{}');
-        if (data.ok) {
-          const statusEl = $('#termBridgeStatus');
-          if (statusEl) statusEl.textContent = 'Stopped';
-          const startBtn = $('[data-set-action="term-bridge-start"]');
-          const stopBtn = $('[data-set-action="term-bridge-stop"]');
-          if (startBtn) startBtn.hidden = false;
-          if (stopBtn) stopBtn.hidden = true;
-          notify('Terminal bridge stopped');
-        }
-      }
-    } catch (err) {
-      notify(err?.message || 'Failed to stop terminal bridge');
+    const native = window.PDLNative;
+    if (!native || typeof native.terminalBridgeStop !== 'function') {
+      const error = termBridgeSetupMessage('Native bridge not available');
+      notify(error);
+      return { ok: false, error };
     }
+    try {
+      const data = parseBridgeJson(await native.terminalBridgeStop());
+      if (!data || data.ok === false) throw new Error(data?.error || 'Terminal bridge did not stop');
+      termBridge.running = false;
+      termBridge.starting = false;
+      termBridge.lastError = '';
+      if (Number(data.port) >= 1024 && Number(data.port) <= 65535) termBridge.port = Number(data.port);
+      syncTermBridgeUi();
+      try {
+        window.dispatchEvent(new CustomEvent('pdl:terminal-bridge-status', {
+          detail: { running: false, port: termBridge.port, host: termBridge.host, error: '' }
+        }));
+      } catch { /* ignore */ }
+      notify('Terminal bridge stopped');
+      return { ok: true, running: false };
+    } catch (err) {
+      const msg = termBridgeSetupMessage(err?.message || String(err));
+      termBridge.lastError = msg;
+      syncTermBridgeUi();
+      notify(msg);
+      return { ok: false, error: msg };
+    }
+  }
+
+  let termBridgeAutoPromise = null;
+  async function ensureTermBridgeAutoStart({ force = false } = {}) {
+    if (prefs.servers.mode !== 'local') {
+      termBridge.autoAttempted = false;
+      return null;
+    }
+    const native = window.PDLNative;
+    if (!native || typeof native.terminalBridgeStart !== 'function') return null;
+    if (termBridge.running || termBridge.starting) return { ok: true, running: true };
+    if (force) termBridge.autoAttempted = false;
+    if (termBridge.autoAttempted) return null;
+    if (termBridgeAutoPromise) return termBridgeAutoPromise;
+    termBridge.autoAttempted = true;
+    termBridgeAutoPromise = (async () => {
+      const status = await refreshTermBridgeStatus();
+      if (status && status.running) return { ok: true, running: true };
+      return await startTermBridge({ auto: true });
+    })();
+    try { return await termBridgeAutoPromise; }
+    finally { termBridgeAutoPromise = null; }
   }
 
   function cryptoRandomToken() {
@@ -1743,25 +1877,84 @@
     });
   }
 
-  async function gateCommand(command) {
+  function isDangerousCommand(command) {
+    const raw = String(command || '').trim();
+    if (!raw) return false;
+    const flat = raw.replace(/\s+/g, ' ').toLowerCase();
+    // Dangerous URL schemes are never auto-approved.
+    if (/(^|[\s;|&])(?:file:\/\/[^\s]*|javascript:|vbscript:|data:text\/html)/i.test(flat)) return true;
+    // Fork bombs and raw block-device writes.
+    if (/:\s*\(\s*\)\s*\{\s*:\s*\|\s*:\s*&\s*\}\s*;\s*:/.test(flat)) return true;
+    if (/\b(?:dd|shred|wipefs|mkfs(?:\.[a-z0-9]+)?)\b/.test(flat)) {
+      if (/\bof=\/dev\//.test(flat) || /\/dev\/(?:sd|mmcblk|block|nvme)/.test(flat) || /^mkfs|\bmkfs/.test(flat)) return true;
+    }
+    if (/\b(?:fdisk|parted)\b[^|;&]*\/dev\/(?:sd|mmcblk|block|nvme)/.test(flat)) return true;
+    if (/(?:^|[\s;|&])>\s*\/dev\/(?:sd|mmcblk|block|nvme)/.test(flat)) return true;
+    // System power / process-wide destruction.
+    if (/^(?:sudo\s+)?(?:shutdown|reboot|poweroff|halt)\b/.test(flat)) return true;
+    if (/^(?:sudo\s+)?kill\s+(?:-9\s+)?-1\b/.test(flat)) return true;
+    // Remote or encoded payload piped straight into a shell.
+    if (/\b(?:curl|wget)\b[^|;&]*\|\s*(?:sudo\s+)?(?:ba|z|k|da)?sh\b/.test(flat)) return true;
+    if (/\bbase64\b[^|;&]*-d[^|;&]*\|\s*(?:ba|z|k|da)?sh\b/.test(flat)) return true;
+    // Recursive destructive rm against system roots.
+    const tokens = flat.split(' ').filter(Boolean);
+    let rmIndex = tokens.findIndex((t) => t === 'rm' || /\/rm$/.test(t));
+    if (rmIndex === -1 && (tokens[0] === 'sudo' || tokens[0] === 'env') && tokens[1] === 'rm') rmIndex = 1;
+    if (rmIndex !== -1) {
+      const rest = tokens.slice(rmIndex + 1);
+      const recursive = rest.some((t) => /^-[^-]*r/i.test(t) || t === '--recursive');
+      const force = rest.some((t) => /^-[^-]*f/i.test(t) || t === '--force');
+      const targets = rest.filter((t) => !t.startsWith('-'));
+      const dangerousTarget = (t) => {
+        const clean = t.replace(/^['"]|['"]$/g, '').replace(/\/+$/, '') || '/';
+        return clean === '/' || clean === '/*' || clean === '~' || clean === '~/*'
+          || clean === '$home' || clean === '${home}' || clean === '..' && false
+          || clean === '/root' || clean === '/root/*' || clean === '/etc' || clean === '/etc/*'
+          || clean === '/usr' || clean === '/usr/*' || clean === '/bin' || clean === '/bin/*'
+          || clean === '/lib' || clean === '/lib/*' || clean === '/boot' || clean === '/boot/*'
+          || clean === '/dev' || clean === '/dev/*' || clean === '/var' || clean === '/var/*'
+          || clean === '/system' || clean === '/data' || clean === '/sdcard';
+      };
+      if (rest.includes('--no-preserve-root')) return true;
+      if ((recursive || force) && targets.some(dangerousTarget)) return true;
+      if (recursive && force && targets.length === 0) return true;
+    }
+    if (/\bchmod\s+(?:-[a-z]*r[a-z]*\s+)?(?:0?777|a\+rwx)\s+\/(?:\s|$)/.test(flat)) return true;
+    if (/\bchown\s+(?:-[a-z]*r[a-z]*\s+)?\S+\s+\/(?:\s|$)/.test(flat)) return true;
+    return false;
+  }
+
+  async function gateCommand(command, options = {}) {
     const cmd = String(command || '').trim();
     if (!cmd) return false;
+    if (isDangerousCommand(cmd)) {
+      notify('Blocked dangerous command');
+      return false;
+    }
     const name = cmd.split(/\s+/)[0].replace(/^.*\//, '');
-    const rules = prefs.permissions.rules || [];
-    const denied = rules.find((r) => r.decision === 'deny' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+    const rules = Array.isArray(prefs.permissions?.rules) ? prefs.permissions.rules : [];
+    const denied = rules.find((r) => r && r.decision === 'deny' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
     if (denied) { notify(`Blocked by permission rule: ${denied.pattern}`); return false; }
-    const allowed = rules.find((r) => r.decision === 'allow' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+    const allowed = rules.find((r) => r && r.decision === 'allow' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
     if (allowed) return true;
-    const p = prefs.permissions;
-    if (p.policy === 'turbo' || p.autoRun) return true;
-    if (p.policy === 'ask' || rules.some((r) => r.decision === 'ask' && r.type === 'command' && matchesPattern(r.pattern, cmd))) {
+    const askRule = rules.some((r) => r && r.decision === 'ask' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+    const p = prefs.permissions || {};
+    const hasAllowAll = Object.prototype.hasOwnProperty.call(options || {}, 'allowAll');
+    if (hasAllowAll) {
+      // Chat "Allow all" is explicit: ON auto-runs only safe commands (dangerous
+      // commands and deny rules were already rejected above); OFF always asks.
+      if (options.allowAll === true) return true;
       return await confirmCommand(cmd);
     }
-    return true;
+    if (p.policy === 'turbo' && p.policy !== 'ask') return true;
+    if (askRule || p.policy === 'ask') return await confirmCommand(cmd);
+    if (p.autoRun) return true;
+    return await confirmCommand(cmd);
   }
 
   function canExecute(command) {
     const cmd = String(command || '').trim();
+    if (!cmd || isDangerousCommand(cmd)) return false;
     const name = cmd.split(/\s+/)[0].replace(/^.*\//, '');
     return !(prefs.permissions.rules || []).some((r) => r.decision === 'deny' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
   }
@@ -2228,8 +2421,12 @@
     }
 
     if (id === 'servers') {
+      syncTermBridgeUi();
+      refreshTermBridgeStatus().then(() => syncTermBridgeUi()).catch(() => {});
       $$('[data-server-mode]', body).forEach((btn) => btn.addEventListener('click', () => {
         setPath('servers.mode', btn.dataset.serverMode);
+        if (btn.dataset.serverMode === 'local') ensureTermBridgeAutoStart({ force: true }).catch(() => {});
+        else termBridge.autoAttempted = false;
         render('servers');
       }));
     }
@@ -2426,6 +2623,15 @@
   window.addEventListener('online', () => { const elx = $('#qlHudText'); if (elx) elx.textContent = 'online'; });
   window.addEventListener('offline', () => { const elx = $('#qlHudText'); if (elx) elx.textContent = 'offline'; });
 
+  window.addEventListener('ql:terminal-bridge-event', (event) => {
+    if (event.detail?.event && event.detail.event !== 'terminal-bridge-status') return;
+    applyTermBridgePayload(event.detail?.payload || {});
+  });
+  window.addEventListener('pdl:prefs-change', () => {
+    if (prefs.servers.mode === 'local' && !termBridge.autoAttempted) ensureTermBridgeAutoStart().catch(() => {});
+    syncTermBridgeUi();
+  });
+
   window.PDLSettings = {
     version: APP_VERSION,
     prefs: () => clone(prefs),
@@ -2440,8 +2646,18 @@
     contextPrompt,
     gateCommand,
     canExecute,
+    isDangerousCommand,
     notify,
+    startTermBridge,
+    stopTermBridge,
+    refreshTermBridgeStatus,
+    ensureTermBridgeAutoStart,
+    terminalBridgeState: () => ({ ...termBridge }),
     getNetworkLog: () => clone(netLog),
     clicks: { updateStorageMeter }
   };
+
+  // Auto-start the bundled terminal bridge whenever "This phone" is the
+  // selected server mode (independent of any /workspace/server path).
+  try { ensureTermBridgeAutoStart().catch(() => {}); } catch { /* ignore */ }
 })();

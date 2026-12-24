@@ -1,5 +1,20 @@
 # Release notes
 
+## [1.6.0] — 2026-12-24
+
+### Added
+- AntiGem-style AI Chat UI with New chat / Select project / status top bar, five agent chips with live status dots, and four control pills (Build/Plan, Allow all, Effort, Thinking).
+- Multimodal composer (images + text files, vision capability checks, model pill, voice-to-text) and collapsible thinking/tool cards with persisted expand state.
+- Bundled `terminal-server.mjs` asset copied to `/root/.quantum-lab/terminal-server.mjs` and auto-started for "This phone".
+
+### Fixed
+- `Allow all` only skips safe approvals; dangerous commands and blocked URL schemes are still refused.
+- Gemini/OpenAI requests now forward effort and thinking settings; CLI prompts flatten multimodal content.
+
+### Tests
+- Added `tests/chat-ui.test.mjs`; updated version and settings assertions; full suite green.
+
+
 ## [1.5.9] — 2026-12-24
 
 ### Fixed

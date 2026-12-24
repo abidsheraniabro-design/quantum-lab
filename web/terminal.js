@@ -954,6 +954,11 @@
     try { payload = JSON.parse(rawPayload || '{}'); } catch { /* ignore */ }
     const n = runtime.native;
 
+    if (event === 'terminal-bridge-status') {
+      // Expose the native bridge state to the Settings UI and diagnostics.
+      window.dispatchEvent(new CustomEvent('ql:terminal-bridge-event', { detail: { event, payload } }));
+      return;
+    }
     if (event === 'install-progress') {
       n.installing = true;
       n.percent = Math.max(0, Math.min(100, Number(payload.percent) || 0));
@@ -1128,7 +1133,7 @@
     for (const [cmd, desc] of rows) printLine('  ' + cmd.padEnd(22) + dim(desc));
     printLine('With Ubuntu installed, other commands run non-interactively in /workspace: npm install, python3 app.py, apt update…', dim(''));
     printLine('Backend-only: git clone/commit/push with host tools, npx, pip, java, gradle…', dim(''));
-    printLine('Start server/terminal-server.mjs, then run: backend', yellow());
+    printLine('This phone bridge: bundled terminal-server.mjs at /root/.quantum-lab/terminal-server.mjs auto-starts when servers.mode is local. External backend: run backend to connect.', yellow());
   }
 
   async function runLocal(line, parts) {
@@ -1489,7 +1494,7 @@
     if (!window.PDLShell?.openSheet) return;
     const cfg = runtime.config;
     window.PDLShell.openSheet('Terminal backend', `
-      <p class="lede">The local project shell runs offline, and the Android APK can run real <b>git, npm and python</b> on-device through the bundled Ubuntu runtime. This optional WebSocket backend adds host-side tools on the web build (GitHub Pages is static, so it cannot execute processes by itself).</p>
+      <p class="lede">The local project shell runs offline, and the Android APK can run real <b>git, npm and python</b> on-device through the bundled Ubuntu runtime. With <b>This phone</b> selected, the APK copies the bundled <code>terminal-server.mjs</code> to <code>/root/.quantum-lab/terminal-server.mjs</code> and auto-starts the bridge (see Settings → Servers). The optional external WebSocket backend adds host-side tools on the web build (GitHub Pages is static, so it cannot execute processes by itself).</p>
       <div class="field">
         <label for="termUrl">WebSocket URL</label>
         <input id="termUrl" placeholder="wss://your-server.example.com/term" value="${esc(cfg.url)}" autocomplete="off" spellcheck="false" />
@@ -1503,9 +1508,10 @@
         <button class="btn ghost" id="termDisconnectBtn" type="button">Disconnect</button>
       </div>
       <div class="term-setup">
-        <div class="term-setup-head"><span>Run the server</span><button type="button" class="md-copy" data-copy-setup>Copy</button></div>
+        <div class="term-setup-head"><span>Run the server (external host)</span><button type="button" class="md-copy" data-copy-setup>Copy</button></div>
         <pre><code>PDL_TERM_TOKEN="your-secret" node server/terminal-server.mjs</code></pre>
-        <p class="fine">Then enter <code>ws://127.0.0.1:7681/term</code> (desktop) or your <code>wss://</code> host (Android). Android blocks plain <code>ws://</code> except on loopback, so use TLS for a remote backend.</p>
+        <p class="fine">On this phone the bundled server is <code>/root/.quantum-lab/terminal-server.mjs</code> and starts automatically for <b>This phone</b>.</p>
+        <p class="fine">Bundled bridge runs at <code>ws://127.0.0.1:8787/term</code> with the vault token when <b>This phone</b> is selected. For an external server, run <code>node server/terminal-server.mjs</code> yourself and enter its <code>ws://</code> (desktop) or <code>wss://</code> host (Android). Android blocks plain <code>ws://</code> except on loopback, so use TLS for a remote backend.</p>
       </div>
       <p class="fine">Commands run inside the server's workspace with an allowlist, timeout and output cap. Keep the token private — anyone with it can run those commands.</p>
     `);
@@ -1539,7 +1545,7 @@
     $('#sheetBody [data-copy-setup]')?.addEventListener('click', async (event) => {
       const btn = event.currentTarget;
       try {
-        await navigator.clipboard.writeText('PDL_TERM_TOKEN="your-secret" node server/terminal-server.mjs');
+        await navigator.clipboard.writeText('PDL_TERM_TOKEN="your-secret" node server/terminal-server.mjs  # external host; APK bundled copy lives at /root/.quantum-lab/terminal-server.mjs');
         btn.textContent = 'Copied';
         setTimeout(() => { btn.textContent = 'Copy'; }, 1400);
       } catch { btn.textContent = 'Copy failed'; }

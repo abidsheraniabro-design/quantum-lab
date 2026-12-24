@@ -110,14 +110,14 @@ test('web/terminal.js refits on visualViewport resize (mobile keyboard)', () => 
   includes(terminal, "window.addEventListener('resize', () => fitNow())");
 });
 
-test('version strings are 1.5.9', () => {
+test('version strings are 1.6.0', () => {
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.5.9');
-  includes(text('android/app/build.gradle'), "versionName '1.5.9'");
-  includes(text('web/app.js'), "const APP_VERSION = '1.5.9'");
-  includes(text('web/settings.js'), "const APP_VERSION = '1.5.9'");
-  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.5.9'");
-  includes(text('web/index.html'), 'v1.5.9');
+  assert.equal(pkg.version, '1.6.0');
+  includes(text('android/app/build.gradle'), "versionName '1.6.0'");
+  includes(text('web/app.js'), "const APP_VERSION = '1.6.0'");
+  includes(text('web/settings.js'), "const APP_VERSION = '1.6.0'");
+  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.6.0'");
+  includes(text('web/index.html'), 'v1.6.0');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
 });
 

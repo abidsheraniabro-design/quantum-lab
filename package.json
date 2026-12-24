@@ -1,10 +1,10 @@
 {
   "name": "quantum-lab",
-  "version": "1.5.9",
+  "version": "1.6.0",
   "private": true,
   "type": "module",
   "scripts": {
-    "test": "node tests/core.test.mjs && node tests/terminal-server.test.mjs && node tests/proxy.test.mjs && node --test tests/native-bundle.test.mjs tests/settings.test.mjs tests/security-exec.test.mjs tests/browser-agent.test.mjs tests/browser-tools.test.mjs tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs tests/updater.test.mjs tests/mobile-optimization.test.mjs tests/provider-failover.test.mjs tests/proxy-wiring.test.mjs tests/gemini-models.test.mjs tests/agent-setup.test.mjs tests/memory.test.mjs",
+    "test": "node tests/core.test.mjs && node tests/terminal-server.test.mjs && node tests/proxy.test.mjs && node --test tests/native-bundle.test.mjs tests/settings.test.mjs tests/security-exec.test.mjs tests/browser-agent.test.mjs tests/browser-tools.test.mjs tests/cli-bridge.test.mjs tests/cli-bridge-wiring.test.mjs tests/updater.test.mjs tests/mobile-optimization.test.mjs tests/provider-failover.test.mjs tests/proxy-wiring.test.mjs tests/gemini-models.test.mjs tests/agent-setup.test.mjs tests/memory.test.mjs tests/chat-ui.test.mjs",
     "terminal": "node server/terminal-server.mjs",
     "proxy": "node server/proxy.mjs"
   }

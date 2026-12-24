@@ -222,7 +222,8 @@
       'gemini-cli': !!env.geminiAuthed,
       'codex-cli': !!env.codexAuthed,
       'claude-cli': !!env.claudeAuthed,
-      'opencode-cli': !!env.opencodeCli
+      'opencode-cli': !!env.opencodeCli,
+      'agy-cli': !!env.agyAuthed
     };
     let changed = false;
     for (const [id, ready] of Object.entries(map)) {
@@ -766,7 +767,7 @@
     return ok ? { ok: true, latency: 10, sample: 'CLI authenticated' } : { ok: false, error: 'Sign in required via browser' };
   }
 
-  async function runPrompt({ providerId, model, messages, system = '', onDelta = null, signal = null }) {
+  async function runPrompt({ providerId, model, messages, system = '', onDelta = null, signal = null, effort = 'default', reasoning = 'auto', thinking = true }) {
     const meta = HARNESS_META.find((h) => h.id === providerId);
     if (!meta) throw new Error(`Unknown CLI harness: ${providerId}`);
     const env = getEnvStatus();
@@ -780,10 +781,30 @@
       throw setupRequiredError(meta, 'CLI_NOT_INSTALLED');
     }
 
+    const flatten = (content) => {
+      if (content == null) return '';
+      if (typeof content === 'string') return content;
+      if (Array.isArray(content)) {
+        return content.map((part) => {
+          if (typeof part === 'string') return part;
+          if (!part || typeof part !== 'object') return '';
+          if (part.type === 'text') return String(part.text || '');
+          if (part.type === 'image_url' || part.type === 'image' || part.inlineData || part.dataUrl) return '[image attachment]';
+          if (typeof part.text === 'string') return part.text;
+          return '';
+        }).filter(Boolean).join('\n');
+      }
+      try { return typeof content === 'object' ? JSON.stringify(content) : String(content); } catch { return ''; }
+    };
     const lines = [];
     if (system) lines.push(`System instructions:\n${system}`);
+    const modeLines = [];
+    if (effort && effort !== 'default') modeLines.push(`Reasoning effort: ${effort}.`);
+    if (thinking === false) modeLines.push('Do not reveal hidden chain-of-thought.');
+    if (reasoning === 'low' || reasoning === 'high' || reasoning === 'medium') modeLines.push(`Preferred reasoning style: ${reasoning}.`);
+    if (modeLines.length) lines.push(modeLines.join('\n'));
     for (const m of (messages || [])) {
-      lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${m.content}`);
+      lines.push(`${m.role === 'assistant' ? 'Assistant' : 'User'}: ${flatten(m.content)}`);
     }
     const promptText = lines.join('\n\n');
     const promptArg = assertSafeArg(promptText, 'prompt', { allowNewlines: true, maxLength: 512 * 1024 });

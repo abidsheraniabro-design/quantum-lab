@@ -88,7 +88,7 @@
       <!-- HOME -->
       <section class="view" id="view-home" data-view="home">
         <div class="hero">
-          <p class="eyebrow">Quantum Lab v1.5.9</p>
+          <p class="eyebrow">Quantum Lab v1.6.0</p>
           <h1>Build software from your pocket.</h1>
           <p class="lede">Four collaborating AI agents, CodeMirror IDE, GitHub sync, Project Doctor, API &amp; SQL studios, site deployment, and real Gradle Android APK builds.</p>
         </div>
@@ -182,6 +182,24 @@
 
         <!-- Antigem-style assistant chat -->
         <div id="aiPaneChat" class="ai-pane-chat">
+          <div class="ai-chat-top" id="aiChatTop">
+            <button type="button" class="ai-top-btn" id="aiNewChat" title="Start a fresh chat">
+              <svg class="ico"><use href="#i-plus"/></svg><span>New chat</span>
+            </button>
+            <button type="button" class="ai-top-btn" id="aiTopProject" title="Select project context">
+              <svg class="ico"><use href="#i-folder"/></svg><span id="aiTopProjectLabel">Select project</span>
+            </button>
+            <span class="ai-top-status" id="aiTopStatus" role="status">
+              <span class="dot warn" id="aiTopStatusDot"></span><span id="aiTopStatusText">Setup needed</span>
+            </span>
+          </div>
+          <div class="ai-agent-row" id="aiAgentRow" role="tablist" aria-label="Agent and provider">
+            <button type="button" class="agent-chip" data-agent-chip="antigravity" data-status="missing" role="tab" aria-selected="false"><span class="agent-status-dot"></span><span class="agent-chip-name">Antigravity</span></button>
+            <button type="button" class="agent-chip" data-agent-chip="claude" data-status="missing" role="tab" aria-selected="false"><span class="agent-status-dot"></span><span class="agent-chip-name">Claude</span></button>
+            <button type="button" class="agent-chip" data-agent-chip="opencode" data-status="missing" role="tab" aria-selected="false"><span class="agent-status-dot"></span><span class="agent-chip-name">OpenCode</span></button>
+            <button type="button" class="agent-chip" data-agent-chip="codex" data-status="missing" role="tab" aria-selected="false"><span class="agent-status-dot"></span><span class="agent-chip-name">Codex</span></button>
+            <button type="button" class="agent-chip" data-agent-chip="deepseek" data-status="missing" role="tab" aria-selected="false"><span class="agent-status-dot"></span><span class="agent-chip-name">DeepSeek</span></button>
+          </div>
           <div class="ai-modelbar">
             <button class="model-pill" id="aiModelPill">
               <span class="dot warn"></span><span class="model-pill-text">Choose model</span>
@@ -194,10 +212,10 @@
             </button>
           </div>
           <div class="ai-assistant-controls" id="aiAssistantControls" aria-label="Assistant controls">
-            <button type="button" class="assistant-chip" id="aiPlanBtn">◉ Plan</button>
-            <button type="button" class="assistant-chip" id="aiReasonBtn">◈ Reasoning: Auto</button>
-            <button type="button" class="assistant-chip" id="aiAutoBtn">✓ Auto</button>
-            <button type="button" class="assistant-chip" id="aiPromptsBtn">☷ Prompts</button>
+            <button type="button" class="assistant-chip is-active" id="aiPlanBtn" aria-pressed="true" title="Build mode — tap to switch to Plan/Ask mode">Build</button>
+            <button type="button" class="assistant-chip" id="aiAllowAllBtn" aria-pressed="false" title="Allow all is OFF: approval dialogs are shown for risky actions">Allow all</button>
+            <button type="button" class="assistant-chip" id="aiEffortBtn" title="Reasoning effort passed to providers that support it">Effort · Default</button>
+            <button type="button" class="assistant-chip is-active" id="aiThinkingBtn" aria-pressed="true" title="Show model thinking blocks">✧ Thinking</button>
           </div>
 
           <div class="ai-chat-scroll" id="aiChatScroll">
@@ -218,10 +236,28 @@
 
           <div class="ai-composer-dock" id="aiComposerDock">
             <div class="composer ai-composer" id="aiChatWrap">
+              <div class="ai-attach-preview" id="aiAttachPreview" hidden></div>
               <textarea id="aiChatInput" rows="1" placeholder="Message Quantum AI…"></textarea>
-              <button class="send-btn" id="aiChatSend" aria-label="Send message">
-                <svg class="ico"><use href="#i-play"/></svg>
-              </button>
+              <div class="ai-composer-bar">
+                <div class="ai-composer-left">
+                  <button type="button" class="ai-tool-btn" id="aiAttachBtn" aria-label="Attach image or file" title="Attach image or file">
+                    <svg class="ico"><use href="#i-plus"/></svg>
+                  </button>
+                  <input type="file" id="aiAttachInput" hidden multiple accept="image/*,.txt,.md,.json,.js,.mjs,.ts,.tsx,.jsx,.py,.html,.css,.csv,.yml,.yaml,.xml,.sh,.java,.kt,.gradle,.sql" />
+                  <button type="button" class="ai-composer-model" id="aiComposerModel" title="Choose model">
+                    <span class="dot warn"></span><span id="aiComposerModelText">Choose model</span>
+                    <svg class="ico"><use href="#i-chevron"/></svg>
+                  </button>
+                </div>
+                <div class="ai-composer-right">
+                  <button type="button" class="ai-tool-btn" id="aiMicBtn" aria-label="Voice to text" title="Voice to text">
+                    <svg class="ico"><use href="#i-mic"/></svg>
+                  </button>
+                  <button class="send-btn" id="aiChatSend" aria-label="Send message">
+                    <svg class="ico"><use href="#i-play"/></svg>
+                  </button>
+                </div>
+              </div>
             </div>
           </div>
         </div>
@@ -333,7 +369,7 @@
             <button type="button" data-term-cmd="clear">clear</button>
           </div>
         </div>
-        <p class="fine">In the Android APK, tap <b>Linux</b> to install the bundled Ubuntu 24.04 runtime (bash, Python 3, Node 18, npm and apt) and run it with PRoot — no root and no Termux. The local project shell and the optional <code>server/terminal-server.mjs</code> backend remain available.</p>
+        <p class="fine">In the Android APK, tap <b>Linux</b> to install the bundled Ubuntu 24.04 runtime (bash, Python 3, Node 18, npm and apt) and run it with PRoot — no root and no Termux. The bundled <code>terminal-server.mjs</code> is copied into the PRoot rootfs at <code>/root/.quantum-lab/terminal-server.mjs</code> and auto-starts when <b>This phone</b> is selected; the local project shell and optional external WebSocket backend remain available.</p>
       </section>
 
       <!-- PROFILE -->
@@ -396,7 +432,7 @@
         </section>
 
         <section class="card">
-          <div class="card-head"><h2>App</h2><span class="badge">v1.5.9</span></div>
+          <div class="card-head"><h2>App</h2><span class="badge">v1.6.0</span></div>
           <button class="row" data-action="settings">
             <span class="row-icon"><svg class="ico"><use href="#i-settings"/></svg></span>
             <span class="row-text"><strong>Settings &amp; Preferences</strong><small id="themeLine">Themes, appearance, terminal, backups &amp; more</small></span>

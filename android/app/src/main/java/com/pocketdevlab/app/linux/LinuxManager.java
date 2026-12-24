@@ -393,6 +393,11 @@ public final class LinuxManager {
             if (!installer.isInstalled()) {
                 throw new IOException("Install the Ubuntu runtime first");
             }
+            if (localTerminalBridgeProcess != null && localTerminalBridgeProcess.isAlive()) {
+                terminateProcess(localTerminalBridgeProcess);
+            }
+            localTerminalBridgeProcess = null;
+            localTerminalBridgeError = "";
 
             // Write the bundled terminal-server.mjs into the PRoot rootfs
             String assetName = "server/terminal-server.mjs";
@@ -472,6 +477,9 @@ public final class LinuxManager {
                 }
                 if (localTerminalBridgeProcess == process) {
                     localTerminalBridgeProcess = null;
+                    if (code != 0 && (localTerminalBridgeError == null || localTerminalBridgeError.isEmpty())) {
+                        localTerminalBridgeError = "Terminal bridge exited with code " + code;
+                    }
                     emitTerminalBridgeStatus();
                 }
             }, "pdl-termbridge-exit");
@@ -484,10 +492,12 @@ public final class LinuxManager {
             out.put("host", "127.0.0.1");
             out.put("port", port);
         } catch (Exception e) {
+            String msg = friendly(e);
+            localTerminalBridgeError = msg;
             try {
                 out.put("ok", false);
                 out.put("running", false);
-                out.put("error", friendly(e));
+                out.put("error", msg);
             } catch (Exception ignored) { }
         }
         return out.toString();
@@ -503,6 +513,7 @@ public final class LinuxManager {
             }
             localTerminalBridgeProcess = null;
             localTerminalBridgePort = 8787; // reset to default
+            localTerminalBridgeError = "";
             emitTerminalBridgeStatus();
             out.put("ok", true);
             out.put("running", false);
@@ -627,6 +638,10 @@ public final class LinuxManager {
                     || hasNonEmptyFile(rootfs, "root/.claude.json"));
             json.put("opencodeCli", hasAnyFile(rootfs, "usr/local/bin/opencode", "root/.npm-global/bin/opencode", "root/.opencode/bin/opencode"));
             json.put("agyCli", hasAnyFile(rootfs, "usr/local/bin/agy", "root/.local/bin/agy", "root/.npm-global/bin/agy"));
+            json.put("agyAuthed", hasNonEmptyFile(rootfs, "root/.antigravity/oauth_creds.json")
+                    || hasNonEmptyFile(rootfs, "root/.antigravity/auth.json")
+                    || hasNonEmptyFile(rootfs, "root/.config/agy/auth.json")
+                    || hasNonEmptyFile(rootfs, "root/.agy/auth.json"));
         } catch (Exception e) {
             try { json.put("error", friendly(e)); } catch (Exception ignored) { }
         }

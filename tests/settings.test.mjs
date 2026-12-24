@@ -94,19 +94,35 @@ test('Android development toolchain and APK install flow are wired', () => {
   assert.match(activity, /FileProvider\.getUriForFile/);
 });
 
-test('chat has model usage, plan, reasoning, auto and prompt controls', () => {
+test('chat has Antigem-style top bar, agent chips, control pills and composer controls', () => {
   const html = text('web/index.html');
   assert.match(html, /id="aiUsagePill"/);
   assert.match(html, /id="aiPlanBtn"/);
-  assert.match(html, /id="aiReasonBtn"/);
-  assert.match(html, /id="aiAutoBtn"/);
-  assert.match(html, /id="aiPromptsBtn"/);
+  assert.match(html, /id="aiAllowAllBtn"/);
+  assert.match(html, /id="aiEffortBtn"/);
+  assert.match(html, /id="aiThinkingBtn"/);
+  assert.match(html, /id="aiNewChat"/);
+  assert.match(html, /id="aiTopProject"/);
+  assert.match(html, /id="aiTopStatusDot"/);
+  assert.match(html, /id="aiTopStatusText"/);
+  for (const chip of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(html, new RegExp(`data-agent-chip="${chip}"`));
+  }
+  assert.match(html, /id="aiAttachBtn"/);
+  assert.match(html, /id="aiAttachInput"/);
+  assert.match(html, /id="aiAttachPreview"/);
+  assert.match(html, /id="aiComposerModel"/);
+  assert.match(html, /id="aiMicBtn"/);
   const chat = text('web/chat.js');
   assert.match(chat, /contextUsage/);
   assert.match(chat, /openReasoningPicker/);
   assert.match(chat, /openPromptPicker/);
+  assert.match(chat, /openEffortPicker/);
   assert.match(chat, /Plan mode is enabled/);
   assert.match(chat, /Do not reveal hidden chain-of-thought/);
+  assert.match(chat, /allowAll/);
+  assert.match(chat, /thinking/);
+  assert.match(chat, /effort/);
 });
 
 test('Google login uses the supported Gemini CLI browser flow', () => {
@@ -123,12 +139,12 @@ test('Google login uses the supported Gemini CLI browser flow', () => {
 
 test('updates notify old installed versions', () => {
   const app = text('web/app.js');
-  assert.match(app, /const APP_VERSION = '1\.5\.9'/);
+  assert.match(app, /const APP_VERSION = '1\.6\.0'/);
   assert.match(app, /localStorage\.getItem\(APP_VERSION_KEY\)/);
   assert.match(app, /notifyAppUpdate/);
   assert.match(app, /serviceWorker\.register\('\.\/sw\.js'\)\.then\(watchServiceWorker\)/);
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.5\.9/);
+  assert.match(sw, /ql-shell-v1\.6\.0/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   assert.match(activity, /public boolean notifyAppUpdate\(/);
   assert.match(activity, /NotificationChannel/);
@@ -136,12 +152,12 @@ test('updates notify old installed versions', () => {
 
 test('service worker and version stay in sync', () => {
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.5\.9/);
+  assert.match(sw, /ql-shell-v1\.6\.0/);
   assert.match(sw, /\.\/settings\.js/);
 
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.5.9');
+  assert.equal(pkg.version, '1.6.0');
   const gradle = text('android/app/build.gradle');
-  assert.match(gradle, /versionName '1\.5\.9'/);
+  assert.match(gradle, /versionName '1\.6\.0'/);
   assert.match(pkg.scripts.test, /settings\.test\.mjs/);
 });

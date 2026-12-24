@@ -1,5 +1,24 @@
 # Changelog
 
+## [1.6.0] — 2026-12-24
+
+### Added
+- **AntiGem-style AI Chat UI**: New chat top bar (New chat, Select project, live status), five agent/provider chips (`Antigravity`, `Claude`, `OpenCode`, `Codex`, `DeepSeek`) with real discovery/auth status dots (green ready, purple auth/limited, grey missing) and active model persistence on click.
+- **Four control pills**: `Build`/`Plan` toggle, `Allow all` warning-style toggle (safe actions only; dangerous commands and blocked URL schemes always refused), `Effort · Default` selector persisted and passed to supporting providers (`reasoning_effort` for OpenAI-compatible, `thinkingConfig` for Gemini), and `Thinking` toggle for reasoning capture/display.
+- **Multimodal composer**: attach images and text files (`+` button, preview chips, remove), vision capability detection (image parts for vision providers; graceful warning/omission for non-vision models), model pill, and voice-to-text via Web Speech API with graceful unsupported fallback.
+- **Collapsible thinking and tool/command cards**: compact `<details>` cards with spinner/check/error state, label and summary, expandable command/args/full output/error, persisted expand state, multiple cards per turn, and no raw tool/command output dumps. `/run` command output now renders as a compact terminal card.
+- **Bundled terminal-server auto-start**: Gradle bundles `server/terminal-server.mjs`; when "This phone" (`servers.mode === 'local'`) is selected, the Android bridge copies it to `/root/.quantum-lab/terminal-server.mjs`, auto-starts it, surfaces clear setup errors, and forwards `terminal-bridge-status` events to the UI.
+
+### Changed
+- `web/browser-agent.js`: `allowAll` skips approvals only for safe `http(s)`/`about` navigation; blocked schemes (`file:`, `javascript:`, `vbscript:`, `data:`) always fail with `Blocked URL scheme`.
+- `web/settings.js`: fixed `gateCommand` ordering (dangerous-command detector + deny rules first, then allow rules, `allowAll` safe-only, then policy/autoRun/confirm); separated chat `allowAll` from legacy `permissions.autoRun`.
+- `web/providers.js` / `web/harnesses.js` / `LinuxManager.java`: threaded effort/reasoning/thinking through streaming and fallback paths, flattened multimodal history for CLI prompts, and added `agyAuthed` discovery for Antigravity.
+- Version bumped to `1.6.0` across `package.json`, `android/app/build.gradle`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/updater.js`, `web/index.html` and tests.
+
+### Tests
+- Added `tests/chat-ui.test.mjs` and updated `tests/settings.test.mjs`, `tests/mobile-optimization.test.mjs`, `tests/native-bundle.test.mjs`, `tests/updater.test.mjs` for the 1.6.0 controls, Allow-all safety, collapsible cards, thinking/effort propagation, multimodal vision handling and terminal-server asset/bridge auto-start.
+
+
 ## [1.5.9] — 2026-12-24
 
 ### Fixed
