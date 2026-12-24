@@ -26,6 +26,7 @@ const ASSETS = [
   './gmail.js',
   './harnesses.js',
   './cli-bridge.js',
+  './download-tracker.js',
   './browser-agent.js',
   './app.js',
   './workspace.js',

@@ -69,7 +69,7 @@ function formatETA(seconds) {
  * Universal download progress tracker.
  * Emits progress events via callback that the UI subscribes to.
  */
-export class DownloadTracker {
+class DownloadTracker {
   /**
    * @param {object} options
    *   onProgress: (progress) => void   - called with {percent, received, total, speed, eta, bytes}
@@ -237,4 +237,10 @@ export class DownloadTracker {
     this.state = newState;
     this.onStateChange(newState, { oldState, ...patch });
   }
+}
+
+// Classic-script globals (loaded via <script src="./download-tracker.js">)
+if (typeof window !== 'undefined') {
+  window.DownloadTracker = DownloadTracker;
+  window.PDLDownloadTracker = { DownloadTracker, formatBytes, formatSpeed, formatETA };
 }

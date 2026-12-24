@@ -422,8 +422,8 @@ public final class LinuxManager {
             } else {
                 rootPath = "/root";
             }
-            // Ensure the directory exists
-            File rootDir = new File(rootPath);
+            // Ensure the directory exists inside the PRoot rootfs
+            File rootDir = new File(installer.getRootfs(), rootPath.replaceFirst("^/+", ""));
             if (!rootDir.exists() && !rootDir.mkdirs()) {
                 throw new IOException("Could not create workspace root: " + rootPath);
             }
@@ -557,26 +557,6 @@ public final class LinuxManager {
                 return;
             } catch (IllegalThreadStateException alive) {
                 try { Thread.sleep(40L); } catch (InterruptedException e) {
-                    Thread.currentThread().interrupt();
-                    break;
-                }
-            }
-        }
-        try { process.destroyForcibly(); } catch (Exception ignored) { }
-    }
-
-    /* ---------- existing proxy fields and methods (unchanged) ---------- */
-        if (process == null) return;
-        try { process.destroy(); } catch (Exception ignored) { }
-        long deadline = System.currentTimeMillis() + 1500L;
-        while (System.currentTimeMillis() < deadline) {
-            try {
-                process.exitValue();
-                return;
-            } catch (IllegalThreadStateException alive) {
-                try {
-                    Thread.sleep(40L);
-                } catch (InterruptedException e) {
                     Thread.currentThread().interrupt();
                     break;
                 }

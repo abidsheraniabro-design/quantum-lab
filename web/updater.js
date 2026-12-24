@@ -312,7 +312,7 @@
     }
   }
 
-  async function startInstall() {
+  function startInstall() {
     const st = machine.state();
     const info = st.releaseInfo;
     if (!info || !info.apkUrl) {
@@ -338,48 +338,9 @@
       return false;
     }
 
-    // --- Size check before download ---
-    if (downloadTracker) {
-      try {
-        // Find the APK URL from the release assets
-        const apkUrl = info.apkUrl;
-        if (apkUrl) {
-          await downloadTracker.checkSize(apkUrl);
-          // Update UI with size info
-          const snap = machine.state();
-          machine.transition(snap.status, {
-            message: snap.status === 'idle' || snap.status === 'checking'
-              ? 'Checking release…'
-              : 'Starting verified download…',
-            percent: snap.percent || 0,
-            releasePageUrl
-          });
-          // After size check, if total is known, show it; otherwise "Size unknown"
-          if (downloadTracker.totalBytes !== null) {
-            machine.transition(snap.status, {
-              message: `Download size: ${formatBytes(downloadTracker.totalBytes)}`,
-              percent: snap.percent || 0,
-              releasePageUrl
-            });
-          } else {
-            machine.transition(snap.status, {
-              message: 'Size unknown — starting download…',
-              percent: snap.percent || 0,
-              releasePageUrl
-            });
-          }
-        }
-      } catch (err) {
-        // Size check failed; proceed with "Size unknown"
-        if (downloadTracker) {
-          downloadTracker.totalBytes = null;
-        }
-        machine.transition('checking', {
-          message: `Size check failed: ${err?.message || 'unknown'}. Proceeding without size.`,
-          percent: 0,
-          releasePageUrl
-        });
-      }
+    // --- Size check before download (best-effort, non-blocking) ---
+    if (downloadTracker && info.apkUrl) {
+      downloadTracker.checkSize(info.apkUrl).catch(() => {});
     }
 
     // --- Proceed with native download ---
@@ -396,7 +357,7 @@
     machine.transition('downloading', {
       nativeCapability: capability,
       message: 'Starting verified download…',
-      percent: downloadTracker.totalBytes ? 5 : 2,
+      percent: downloadTracker && downloadTracker.totalBytes ? 5 : 2,
       releasePageUrl
     });
 
@@ -497,6 +458,7 @@
     pickLatestRelease,
     createUpdateStateMachine,
     machine,
+    setDownloadTracker,
     subscribe(fn) { return machine.subscribe(fn); },
     checkForUpdates,
     startInstall,

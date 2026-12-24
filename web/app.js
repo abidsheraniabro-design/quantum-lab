@@ -125,7 +125,7 @@
     openSheet('Download Quantum Lab', `
       <p class="lede" id="downloadSize">Checking size…</p>
       <div class="progress-container" style="margin: 12px 0;">
-        <div class="progress-bar" style="width:0%"></div>
+        <div class="progress-bar" id="progressBar" style="width:0%"></div>
       </div>
       <div class="progress-detail" id="progressDetail">Size: calculating…</div>
       <div class="progress-speed" id="progressSpeed">—</div>
@@ -1036,6 +1036,7 @@
       }
     });
     window.__downloadTrackerInstance = downloadTracker;
+    window.PDLUpdater?.setDownloadTracker?.(downloadTracker);
     fetchBuild();
     window.PDLGmail?.maybeAutoConnectOnBoot?.();
 

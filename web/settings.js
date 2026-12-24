@@ -429,7 +429,6 @@
   function sectionServers() {
     const mode = prefs.servers.mode;
     const cfg = (() => { try { return window.PDLTerminal?.state?.() || {}; } catch { return {}; } })();
-    const vaultToken = (() => { try { return window.PDLVault?.getVaultToken?.?() || ''; } catch { return ''; } })();
     return `
       <p class="set-lede">Configure where commands run. Quantum Lab ships a bundled Ubuntu runtime; the optional WebSocket bridge adds host-side tools to the web build.</p>
       ${card('Where the server runs', `
@@ -535,7 +534,7 @@
     try {
       // Try to retrieve token from vault first
       let token = '';
-      try { token = window.PDLVault?.getSecret?.('term-bridge-token') || ''; } catch { /* ignore */ }
+      try { token = String(await window.PDLVault?.getSecret?.('term-bridge-token') || ''); } catch { /* ignore */ }
       if (!token) {
         // Generate a new token and store it in the vault
         token = cryptoRandomToken();
@@ -553,8 +552,12 @@
       const data = JSON.parse(result || '{}');
       if (data.ok) {
         // Update UI
-        $('#termBridgeStatus').textContent = 'Running';
-        $('#termBridgeActions').hide().siblings('button').show();
+        const statusEl = $('#termBridgeStatus');
+        if (statusEl) statusEl.textContent = 'Running';
+        const startBtn = $('[data-set-action="term-bridge-start"]');
+        const stopBtn = $('[data-set-action="term-bridge-stop"]');
+        if (startBtn) startBtn.hidden = true;
+        if (stopBtn) stopBtn.hidden = false;
         // Auto-fill the IDE bridge address with the token
         if (urlInput) {
           urlInput.value = backendUrl;
@@ -577,7 +580,12 @@
       if (result) {
         const data = JSON.parse(result || '{}');
         if (data.ok) {
-          $('#termBridgeStatus').textContent = 'Stopped';
+          const statusEl = $('#termBridgeStatus');
+          if (statusEl) statusEl.textContent = 'Stopped';
+          const startBtn = $('[data-set-action="term-bridge-start"]');
+          const stopBtn = $('[data-set-action="term-bridge-stop"]');
+          if (startBtn) startBtn.hidden = false;
+          if (stopBtn) stopBtn.hidden = true;
           notify('Terminal bridge stopped');
         }
       }
@@ -588,27 +596,6 @@
 
   function cryptoRandomToken() {
     const buf = new Uint8Array(16);
-    crypto.getRandomValues(buf);
-    return Array.from(buf).map(b => b.toString(16).padStart(2, '0')).join('');
-  }
-
-  async function stopTermBridge() {
-    try {
-      const result = await window.PDLNative?.terminalBridgeStop?.();
-      if (result) {
-        const data = JSON.parse(result || '{}');
-        if (data.ok) {
-          $('#termBridgeStatus').textContent = 'Stopped';
-          notify('Terminal bridge stopped');
-        }
-      }
-    } catch (err) {
-      notify(err?.message || 'Failed to stop terminal bridge');
-    }
-  }
-
-  function cryptoRandomToken() {
-    const buf = new Uint8Array(32);
     crypto.getRandomValues(buf);
     return Array.from(buf).map(b => b.toString(16).padStart(2, '0')).join('');
   }
