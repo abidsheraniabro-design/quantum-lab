@@ -133,7 +133,8 @@ function bootChatUi({
     'aiAttachPreview', 'aiMicBtn', 'aiTopProject', 'aiTopProjectLabel', 'aiTopStatusDot', 'aiTopStatusText',
     'aiCtxBtn', 'aiCtxLabel', 'aiChatLog', 'aiChatScroll', 'aiChatWrap', 'aiNewChat', 'topNewChatBtn',
     'menuDrawerBtn', 'drawerNewChatBtn', 'drawerClearChatsBtn', 'drawerGmailBtn', 'chatDrawerWrap',
-    'aiSessionsBtn', 'aiUsagePill', 'aiConnBadge', 'aiEmpty', 'aiQuickSetup'
+    'aiSessionsBtn', 'aiUsagePill', 'aiConnBadge', 'aiEmpty', 'aiQuickSetup',
+    'aiThreadFooter', 'aiContextMemoryCard', 'aiWorkingStrip'
   ];
   for (const id of ids) elements.set(id, makeElement(id));
 
@@ -172,6 +173,8 @@ function bootChatUi({
     TextDecoder,
     setTimeout,
     clearTimeout,
+    setInterval,
+    clearInterval,
     Promise,
     AbortController,
     Event: class Event { constructor(type) { this.type = type; } },
@@ -747,6 +750,266 @@ test('providers forward effort and thinking settings to Gemini and OpenAI-compat
   assert.equal(openai.body.reasoning_effort, 'medium');
 });
 
+test('usage bar shows reported tokens, estimated context %, generation time and model', async () => {
+  const ui = bootChatUi({
+    target: { providerId: 'deepseek', model: 'deepseek-v4.1-chat-long-model-id' },
+    metas: { deepseek: { name: 'DeepSeek', capabilities: ['code', 'reasoning'], models: [{ id: 'deepseek-v4.1-chat-long-model-id', ctx: '64k' }] } },
+    streamImpl: async (args) => {
+      args.onDelta('Hello ', {});
+      args.onDelta('world', {});
+      return {
+        text: 'Hello world',
+        toolCalls: [],
+        providerId: 'deepseek',
+        model: args.model,
+        usage: { prompt_tokens: 159000, completion_tokens: 7300 }
+      };
+    }
+  });
+  const res = await ui.context.PDLChat.send('hi');
+  assert.equal(res.ok, true);
+  const assistant = ui.context.PDLChat.sessions()[0].messages.find((m) => m.role === 'assistant');
+  assert.deepEqual(JSON.parse(JSON.stringify(assistant.usage)), { input: 159000, output: 7300 });
+  assert.ok(assistant.durationMs >= 0);
+  const html = ui.elements.get('aiChatLog').innerHTML;
+  assert.match(html, /ai-usage-bar/);
+  assert.match(html, /↓ 159\.0k/);
+  assert.match(html, /↑ 7\.3k/);
+  assert.match(html, /▤ .*\/64\.0k \(\d+%\)/);
+  assert.match(html, /◷ \d+(ms|s)/);
+  assert.match(html, /deepseek-v4\.1-chat-long-model-id/);
+  const ctx = ui.context.PDLChat.contextUsage({ providerId: 'deepseek', model: 'deepseek-v4.1-chat-long-model-id' });
+  const sentText = ui.context.PDLChat.sessions()[0].messages.map((m) => m.text || '').join('\n');
+  assert.equal(ctx.limit, 64000);
+  assert.equal(ctx.tokens, Math.ceil(sentText.length / 4));
+  assert.equal(ctx.percent, Math.min(100, Math.round((ctx.tokens / 64000) * 100)));
+});
+
+test('usage bar omits unknown token fields when provider reports no usage', async () => {
+  const ui = bootChatUi({
+    streamImpl: async (args) => {
+      args.onDelta('known reply', {});
+      return { text: 'known reply', toolCalls: [], providerId: 'gemini', model: args.model, usage: {} };
+    }
+  });
+  await ui.context.PDLChat.send('hello');
+  const assistant = ui.context.PDLChat.sessions()[0].messages.find((m) => m.role === 'assistant');
+  assert.equal(assistant.usage, null);
+  const html = ui.elements.get('aiChatLog').innerHTML;
+  assert.doesNotMatch(html, /↓|↑/);
+  assert.match(html, /▤ .*\(\d+%\)/);
+  assert.match(html, /◷ /);
+  assert.match(html, /gemini-3\.6-flash/);
+});
+
+test('long chats compress older turns into Context Memory and feed summary while keeping raw recent turns', async () => {
+  const metas = {
+    gemini: {
+      name: 'Google Gemini',
+      capabilities: ['code', 'reasoning'],
+      models: [{ id: 'gemini-3.6-flash', ctx: '1k' }]
+    }
+  };
+  const ui = bootChatUi({
+    metas,
+    streamImpl: async (args) => {
+      const text = 'assistant reply ' + 'b'.repeat(120);
+      args.onDelta(text, {});
+      return {
+        text,
+        toolCalls: [],
+        providerId: 'gemini',
+        model: args.model,
+        usage: { prompt_tokens: 300, completion_tokens: 50 }
+      };
+    }
+  });
+  const session = ui.context.PDLChat.sessions()[0];
+  const seeded = [];
+  for (let i = 0; i < 4; i += 1) {
+    seeded.push({ id: `u${i}`, role: 'user', text: `OLDER USER ${i} ` + 'u'.repeat(700), at: Date.now() });
+    seeded.push({ id: `a${i}`, role: 'assistant', text: `OLDER ASSISTANT ${i} ` + 'a'.repeat(700), at: Date.now() });
+  }
+  session.messages.push(...seeded);
+  assert.equal(ui.elements.get('aiContextMemoryCard').hidden, true);
+
+  const res = await ui.context.PDLChat.send('LATEST QUESTION ' + 'q'.repeat(500));
+  assert.equal(res.ok, true);
+  const mem = session.contextMemory;
+  assert.ok(mem && mem.summary);
+  assert.equal(mem.compressedCount, 3);
+  assert.match(mem.summary, /OLDER USER 0/);
+  assert.match(mem.summary, /OLDER ASSISTANT 0/);
+  assert.match(mem.summary, /OLDER USER 1/);
+
+  // Originals are never deleted or rewritten.
+  const userTexts = session.messages.filter((m) => m.role === 'user').map((m) => m.text);
+  assert.ok(userTexts.some((t) => t.startsWith('OLDER USER 0')));
+  assert.ok(userTexts.some((t) => t.startsWith('OLDER USER 3')));
+  assert.ok(userTexts.some((t) => t.startsWith('LATEST QUESTION')));
+
+  // Only recent raw turns are sent; summary is injected as system context.
+  const call = ui.streamCalls.at(-1);
+  assert.match(call.system, /Context Memory \(Active Summary\)/);
+  assert.match(call.system, /OLDER USER 0/);
+  const sentTexts = call.messages.map((m) => (
+    Array.isArray(m.content) ? m.content.map((p) => p.text || '').join('') : String(m.content)
+  ));
+  assert.ok(!sentTexts.some((t) => t.includes('OLDER USER 0')), 'compressed old turns must not be sent raw');
+  assert.ok(!sentTexts.some((t) => t.includes('OLDER USER 1')));
+  assert.ok(sentTexts.some((t) => t.includes('OLDER USER 2')), 'recent turns stay raw');
+  assert.ok(sentTexts.some((t) => t.includes('LATEST QUESTION')));
+
+  // Context Memory card shows only with a summary and starts collapsed.
+  const card = ui.elements.get('aiContextMemoryCard');
+  assert.equal(card.hidden, false);
+  assert.match(card.innerHTML, /Context Memory/);
+  assert.match(card.innerHTML, /Active Summary/);
+  assert.match(card.innerHTML, /Older turns compressed · Tap to view/);
+  assert.match(card.innerHTML, /<details class="ai-context-memory" data-context-memory>/);
+  assert.match(card.innerHTML, /OLDER USER 0/);
+  assert.doesNotMatch(card.innerHTML, /data-context-memory open/);
+
+  // Persisted in the existing sessions store; expand/collapse persists.
+  const stored = JSON.parse(ui.storage.getItem('pdl.chat.sessions.v1'));
+  assert.ok(stored[0].contextMemory && stored[0].contextMemory.summary);
+  assert.equal(stored[0].messages.filter((m) => m.role === 'user').length, userTexts.length);
+
+  const toggleListeners = ui.elements.get('aiThreadFooter')._listeners.get('toggle') || [];
+  assert.ok(toggleListeners.length >= 1);
+  const fakeDetails = { classList: { contains: (name) => name === 'ai-context-memory' }, open: true };
+  toggleListeners[0]({ target: fakeDetails });
+  assert.equal(session.contextMemoryExpanded, true);
+  assert.equal(JSON.parse(ui.storage.getItem('pdl.chat.sessions.v1'))[0].contextMemoryExpanded, true);
+  assert.match(card.innerHTML, /<details class="ai-context-memory" data-context-memory open>/);
+
+  fakeDetails.open = false;
+  toggleListeners[0]({ target: fakeDetails });
+  assert.equal(session.contextMemoryExpanded, false);
+  assert.equal(JSON.parse(ui.storage.getItem('pdl.chat.sessions.v1'))[0].contextMemoryExpanded, false);
+  assert.doesNotMatch(card.innerHTML, /data-context-memory open/);
+
+  const usage = ui.context.PDLChat.contextUsage({ providerId: 'gemini', model: 'gemini-3.6-flash' });
+  assert.equal(usage.compressed, true);
+});
+
+test('working strip updates elapsed time, tool/thought counters and last action; send becomes Stop', async () => {
+  let releaseTool;
+  let notifyToolEntered;
+  const toolReady = new Promise((resolve) => { notifyToolEntered = resolve; });
+  const ui = bootChatUi({
+    streamImpl: async (args) => {
+      if (args.messages.some((m) => m.role === 'tool')) {
+        args.onDelta('second thought', { reasoning: true });
+        args.onDelta('final answer', {});
+        return { text: 'final answer', toolCalls: [], providerId: 'gemini', model: args.model };
+      }
+      args.onDelta('first thought', { reasoning: true });
+      return {
+        text: '',
+        toolCalls: [{ id: 'call_work', name: 'navigate', args: { url: 'https://example.com/a/very/long/path' } }],
+        providerId: 'gemini',
+        model: args.model
+      };
+    }
+  });
+  ui.context.PDLBrowserAgent.executeTool = async () => {
+    notifyToolEntered();
+    return await new Promise((resolve) => { releaseTool = resolve; });
+  };
+
+  const sendPromise = ui.context.PDLChat.send('Work please');
+  await toolReady;
+  await flush(10);
+
+  const strip = ui.elements.get('aiWorkingStrip');
+  assert.equal(strip.hidden, false);
+  let html = strip.innerHTML;
+  assert.match(html, /Working \d+(ms|s)/);
+  assert.match(html, /1 tool calls/);
+  assert.match(html, /1 thoughts/);
+  assert.match(html, /1 running/);
+  assert.match(html, /Tool navigate: https:\/\/example\.com/);
+  assert.match(html, /Tinkering…/);
+
+  const sendBtn = ui.elements.get('aiChatSend');
+  assert.equal(sendBtn.dataset.mode, 'stop');
+  assert.match(sendBtn.innerHTML, /#i-stop/);
+  const midState = ui.context.PDLChat.workingState();
+  assert.equal(midState.busy, true);
+  assert.equal(midState.running, 1);
+  assert.equal(midState.toolCalls, 1);
+  assert.equal(midState.thoughts, 1);
+
+  const beforeElapsed = midState.elapsedMs;
+  await flush(1100);
+  const afterState = ui.context.PDLChat.workingState();
+  assert.ok(afterState.elapsedMs >= beforeElapsed + 900);
+  assert.match(strip.innerHTML, /Working 1s/);
+
+  releaseTool({ ok: true, url: 'https://example.com/a/very/long/path' });
+  const res = await sendPromise;
+  assert.equal(res.ok, true);
+  const assistant = ui.context.PDLChat.sessions()[0].messages.find((m) => m.role === 'assistant');
+  assert.equal(assistant.thoughts, 2);
+  assert.equal(assistant.toolEvents.length, 1);
+  assert.equal(strip.hidden, true);
+  assert.equal(strip.innerHTML, '');
+  assert.equal(sendBtn.dataset.mode, 'send');
+  assert.match(sendBtn.innerHTML, /#i-play/);
+  assert.equal(ui.context.PDLChat.workingState().busy, false);
+});
+
+test('context memory card stays hidden when no summary exists', async () => {
+  const ui = bootChatUi();
+  await ui.context.PDLChat.send('short chat');
+  const card = ui.elements.get('aiContextMemoryCard');
+  assert.equal(card.hidden, true);
+  assert.equal(card.innerHTML, '');
+  assert.equal(ui.context.PDLChat.contextMemory(), null);
+  const working = ui.elements.get('aiWorkingStrip');
+  assert.equal(working.hidden, true);
+  assert.equal(working.innerHTML, '');
+});
+
+test('providers return streamed token usage for the usage bar', async () => {
+  const lines = [
+    'data: {"choices":[{"delta":{"content":"Hi"}}]}',
+    'data: {"choices":[],"usage":{"prompt_tokens":11,"completion_tokens":4}}',
+    'data: [DONE]'
+  ];
+  const enc = new TextEncoder();
+  const chunks = lines.map((line) => enc.encode(line + '\n'));
+  let index = 0;
+  const context = testProviderContext();
+  context.fetch = async () => ({
+    ok: true,
+    status: 200,
+    body: {
+      getReader: () => ({
+        read: async () => (index < chunks.length ? { done: false, value: chunks[index++] } : { done: true })
+      })
+    }
+  });
+  context.PDLVault = {
+    redactSecrets: (value) => value,
+    getSecret: async () => 'test-key',
+    hasSecret: async () => true,
+    logAudit: () => {}
+  };
+  vm.createContext(context);
+  vm.runInContext(read('web/providers.js'), context, { filename: 'web/providers.js' });
+  const out = await context.PDLProviders.streamComplete({
+    providerId: 'openrouter',
+    model: 'deepseek/deepseek-chat-v3-0324:free',
+    messages: [{ role: 'user', content: 'hi' }],
+    skipFallback: true,
+    onDelta: () => {}
+  });
+  assert.equal(out.text, 'Hi');
+  assert.deepEqual(JSON.parse(JSON.stringify(out.usage)), { prompt_tokens: 11, completion_tokens: 4 });
+});
+
 function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
   const elements = new Map();
   const shellCalls = [];
@@ -769,7 +1032,7 @@ function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
     crypto: globalThis.crypto,
     document: doc,
     localStorage: createStorage(),
-    navigator: { userAgent: 'QuantumLab/1.6.0', language: 'en-US', onLine: true },
+    navigator: { userAgent: 'QuantumLab/1.6.1', language: 'en-US', onLine: true },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     getComputedStyle: () => ({}),
     requestAnimationFrame: () => 0,

@@ -88,7 +88,7 @@
       <!-- HOME -->
       <section class="view" id="view-home" data-view="home">
         <div class="hero">
-          <p class="eyebrow">Quantum Lab v1.6.0</p>
+          <p class="eyebrow">Quantum Lab v1.6.1</p>
           <h1>Build software from your pocket.</h1>
           <p class="lede">Four collaborating AI agents, CodeMirror IDE, GitHub sync, Project Doctor, API &amp; SQL studios, site deployment, and real Gradle Android APK builds.</p>
         </div>
@@ -220,6 +220,10 @@
 
           <div class="ai-chat-scroll" id="aiChatScroll">
             <div class="ai-chat-log" id="aiChatLog"></div>
+            <div class="ai-thread-footer" id="aiThreadFooter">
+              <div class="ai-context-memory-wrap" id="aiContextMemoryCard" hidden></div>
+              <div class="ai-working-strip" id="aiWorkingStrip" role="status" aria-live="polite" hidden></div>
+            </div>
             <div class="ai-empty" id="aiEmpty">
               <div class="ai-empty-icon ql-empty-icon"><img src="./icons/icon-192.png" alt="Quantum Lab" /></div>
               <h3>Quantum Lab AI</h3>
@@ -432,7 +436,7 @@
         </section>
 
         <section class="card">
-          <div class="card-head"><h2>App</h2><span class="badge">v1.6.0</span></div>
+          <div class="card-head"><h2>App</h2><span class="badge">v1.6.1</span></div>
           <button class="row" data-action="settings">
             <span class="row-icon"><svg class="ico"><use href="#i-settings"/></svg></span>
             <span class="row-text"><strong>Settings &amp; Preferences</strong><small id="themeLine">Themes, appearance, terminal, backups &amp; more</small></span>

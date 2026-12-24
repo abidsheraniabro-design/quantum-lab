@@ -1354,7 +1354,10 @@
       if (!res.ok) throw new Error(json?.error || `Ollama HTTP ${res.status}`);
       const parsed = parseOllamaResponse(json);
       recordUsage(providerId, json?.prompt_eval_count || 0, json?.eval_count || 0);
-      return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage: {} };
+      const ollamaUsage = (json?.prompt_eval_count != null || json?.eval_count != null)
+        ? { prompt_eval_count: Number(json?.prompt_eval_count) || 0, eval_count: Number(json?.eval_count) || 0 }
+        : {};
+      return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage: ollamaUsage };
     }
 
     const url = `${base}/chat/completions`;
@@ -1591,6 +1594,12 @@
         if (json.done) {
           promptTokens = json.prompt_eval_count || promptTokens;
           completionTokens = json.eval_count || completionTokens;
+          if (json.prompt_eval_count != null || json.eval_count != null) {
+            usage = {
+              prompt_eval_count: Number(json.prompt_eval_count) || 0,
+              eval_count: Number(json.eval_count) || 0
+            };
+          }
         }
         return;
       }
@@ -1616,6 +1625,7 @@
       if (json.usage) {
         promptTokens = json.usage.prompt_tokens || promptTokens;
         completionTokens = json.usage.completion_tokens || completionTokens;
+        usage = json.usage;
       }
     };
 

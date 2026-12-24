@@ -8,6 +8,9 @@
   const MAX_SESSIONS = 60;
   const MAX_MESSAGES = 200;
   const MAX_CONTEXT_CHARS = 9000;
+  const CONTEXT_COMPRESS_PERCENT = 85;
+  const KEEP_RECENT_RAW_MESSAGES = 6;
+  const CONTEXT_SUMMARY_MAX_CHARS = 4000;
   const MAX_IMAGE_BYTES = 6 * 1024 * 1024;
   const MAX_TEXT_BYTES = 200 * 1024;
   const TEXT_FILE_RE = /\.(txt|md|markdown|json|jsonc|js|mjs|cjs|ts|tsx|jsx|py|html|htm|css|scss|csv|yml|yaml|xml|sh|bash|zsh|java|kt|kts|gradle|sql|toml|ini|cfg|conf|log|env|gitignore|dockerfile)$/i;
@@ -39,6 +42,9 @@
     attachments: [],
     speech: null,
     renderTimer: null,
+    workingTimer: null,
+    workingStartedAt: 0,
+    memoryCardSig: '',
     chatPinnedBottom: true
   };
 
@@ -64,7 +70,11 @@
     for (const session of runtime.sessions) {
       if (!Array.isArray(session.messages)) session.messages = [];
       if (session.messages.length > MAX_MESSAGES) {
-        session.messages.splice(0, session.messages.length - MAX_MESSAGES);
+        const overflow = session.messages.length - MAX_MESSAGES;
+        session.messages.splice(0, overflow);
+        if (session.contextMemory && Number(session.contextMemory.compressedCount) > 0) {
+          session.contextMemory.compressedCount = Math.max(0, Number(session.contextMemory.compressedCount) - overflow);
+        }
       }
     }
     try { localStorage.setItem(SESSIONS_KEY, JSON.stringify(runtime.sessions)); } catch { /* storage full */ }
@@ -355,12 +365,333 @@
     } catch { return 32000; }
   }
 
-  function contextUsage(target) {
-    const session = active();
-    const text = (session?.messages || []).map((message) => message.text || message.reasoning || '').join('\n');
+  function contextUsage(target, session = active()) {
+    const messages = Array.isArray(session?.messages) ? session.messages : [];
+    const mem = session?.contextMemory;
+    const compressedCount = mem?.summary
+      ? Math.max(0, Math.min(Number(mem.compressedCount) || 0, messages.length))
+      : 0;
+    const recent = compressedCount > 0 ? messages.slice(compressedCount) : messages;
+    const text = [
+      mem?.summary ? String(mem.summary) : '',
+      recent.map((message) => message.text || message.reasoning || '').join('\n')
+    ].filter(Boolean).join('\n');
     const tokens = Math.max(0, Math.ceil(text.length / 4));
     const limit = contextLimit(target);
-    return { tokens, limit, percent: Math.min(100, Math.round((tokens / limit) * 100)) };
+    return {
+      tokens,
+      limit,
+      percent: Math.min(100, Math.round((tokens / limit) * 100)),
+      compressed: compressedCount > 0
+    };
+  }
+
+  function formatDuration(ms) {
+    const total = Math.max(0, Math.round(Number(ms) || 0));
+    if (total < 1000) return `${total}ms`;
+    const seconds = Math.floor(total / 1000);
+    if (seconds < 60) return `${seconds}s`;
+    const mins = Math.floor(seconds / 60);
+    const secs = seconds % 60;
+    return `${mins}m ${secs}s`;
+  }
+
+  function usageNumber(value) {
+    if (value === undefined || value === null || value === '') return null;
+    const n = Number(value);
+    return Number.isFinite(n) && n >= 0 ? n : null;
+  }
+
+  function firstUsageNumber(values) {
+    for (const value of values) {
+      const n = usageNumber(value);
+      if (n != null) return n;
+    }
+    return null;
+  }
+
+  function normalizeUsage(raw) {
+    if (!raw || typeof raw !== 'object') return null;
+    const input = firstUsageNumber([
+      raw.prompt_tokens,
+      raw.input_tokens,
+      raw.promptTokenCount,
+      raw.prompt_eval_count,
+      raw.inputTokens
+    ]);
+    const output = firstUsageNumber([
+      raw.completion_tokens,
+      raw.output_tokens,
+      raw.candidatesTokenCount,
+      raw.eval_count,
+      raw.outputTokens
+    ]);
+    if (input == null && output == null) return null;
+    return { input, output };
+  }
+
+  function accumulateUsage(current, next) {
+    if (!next) return current || null;
+    const out = {
+      input: current && current.input != null ? current.input : null,
+      output: current && current.output != null ? current.output : null
+    };
+    if (next.input != null) out.input = (out.input == null ? 0 : out.input) + next.input;
+    if (next.output != null) out.output = (out.output == null ? 0 : out.output) + next.output;
+    return out;
+  }
+
+  function compactSummaryText(value, max = 240) {
+    const clean = String(value || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    return clean.length > max ? `${clean.slice(0, Math.max(0, max - 1))}…` : clean;
+  }
+
+  function summarizeOldMessages(messages, previousSummary = '') {
+    const lines = [];
+    if (previousSummary) lines.push(String(previousSummary).trim());
+    for (const message of messages || []) {
+      if (!message) continue;
+      const atts = Array.isArray(message.attachments) && message.attachments.length
+        ? ` [attachments: ${message.attachments.map((att) => att?.name || att?.kind || 'file').join(', ')}]`
+        : '';
+      if (message.role === 'user') {
+        const text = compactSummaryText(message.text, 260);
+        if (text || atts) lines.push(`User: ${text}${atts}`);
+      } else if (message.role === 'assistant' && message.kind !== 'terminal') {
+        const text = compactSummaryText(message.text, 320);
+        if (text) lines.push(`Assistant: ${text}`);
+      }
+    }
+    let summary = lines.filter(Boolean).join('\n');
+    if (!summary) return '';
+    if (summary.length > CONTEXT_SUMMARY_MAX_CHARS) {
+      summary = `…${summary.slice(summary.length - (CONTEXT_SUMMARY_MAX_CHARS - 1))}`;
+    }
+    return summary;
+  }
+
+  function maybeCompressContext(session, target) {
+    if (!session || !Array.isArray(session.messages)) return null;
+    const usageBefore = contextUsage(target, session);
+    if (usageBefore.percent < CONTEXT_COMPRESS_PERCENT) return null;
+    const messages = session.messages;
+    const cutoff = Math.max(0, messages.length - KEEP_RECENT_RAW_MESSAGES);
+    const prev = session.contextMemory || null;
+    const prevCount = prev?.summary
+      ? Math.max(0, Math.min(Number(prev.compressedCount) || 0, messages.length))
+      : 0;
+    if (cutoff <= prevCount) return null;
+    const older = messages.slice(prevCount, cutoff);
+    if (!older.length) return null;
+    const summary = summarizeOldMessages(older, prev?.summary || '');
+    if (!summary) return null;
+    const previousSummary = prev?.summary || '';
+    if (previousSummary && summary === previousSummary) return null;
+    session.contextMemory = {
+      summary,
+      compressedCount: cutoff,
+      summarizedCount: cutoff,
+      createdAt: prev?.createdAt || Date.now(),
+      updatedAt: Date.now()
+    };
+    saveSessions();
+    return session.contextMemory;
+  }
+
+  function contextMemoryBlock(session) {
+    const memory = session?.contextMemory;
+    if (!memory || !memory.summary) return '';
+    return [
+      'Context Memory (Active Summary): older conversation turns were compressed locally to save context.',
+      'The original messages are still stored on-device; the raw old turns are omitted from this request.',
+      'Use this summary as accurate context for the earlier conversation and do not invent details beyond it.',
+      memory.summary
+    ].join('\n');
+  }
+
+  function usageBarHtml(message, session) {
+    if (!message || message.role !== 'assistant' || message.kind === 'terminal') return '';
+    const parts = [];
+    const usage = message.usage;
+    if (usage && usage.input != null) {
+      parts.push(`<span class="ai-usage-part ai-usage-in" title="Input tokens reported by provider">↓ ${esc(formatTokens(usage.input))}</span>`);
+    }
+    if (usage && usage.output != null) {
+      parts.push(`<span class="ai-usage-part ai-usage-out" title="Output tokens reported by provider">↑ ${esc(formatTokens(usage.output))}</span>`);
+    }
+    const ctx = message.contextUsage || (message.provider || message.model
+      ? contextUsage({ providerId: message.provider, model: message.model }, session)
+      : null);
+    if (ctx) {
+      parts.push(`<span class="ai-usage-part ai-usage-ctx" title="Estimated context usage: ${ctx.tokens} / ${ctx.limit} tokens">▤ ${esc(formatTokens(ctx.tokens))}/${esc(formatTokens(ctx.limit))} (${ctx.percent}%)</span>`);
+    }
+    if (message.streaming) {
+      const elapsed = Math.max(0, Date.now() - (message.startedAt || Date.now()));
+      parts.push(`<span class="ai-usage-part ai-usage-time" data-usage-time="${esc(message.id || '')}" title="Generation time">◷ ${esc(formatDuration(elapsed))}</span>`);
+    } else if (message.durationMs != null) {
+      parts.push(`<span class="ai-usage-part ai-usage-time" data-usage-time="${esc(message.id || '')}" title="Generation time">◷ ${esc(formatDuration(message.durationMs))}</span>`);
+    }
+    const modelText = String(message.model || '').trim();
+    if (modelText) {
+      parts.push(`<span class="ai-usage-part ai-usage-model" title="${esc(modelText)}">${esc(modelText)}</span>`);
+    }
+    if (!parts.length) return '';
+    return `<div class="ai-usage-bar" data-usage-mid="${esc(message.id || '')}">${parts.join('<span class="ai-usage-sep">·</span>')}</div>`;
+  }
+
+  function activeAssistant(session = active()) {
+    const messages = Array.isArray(session?.messages) ? session.messages : [];
+    for (let i = messages.length - 1; i >= 0; i -= 1) {
+      if (messages[i]?.role === 'assistant' && messages[i]?.streaming) return messages[i];
+    }
+    return null;
+  }
+
+  function clipAction(value, max = 72) {
+    const clean = String(value || '').replace(/\s+/g, ' ').trim();
+    if (!clean) return '';
+    return clean.length > max ? `${clean.slice(0, Math.max(0, max - 1))}…` : clean;
+  }
+
+  function lastActionPreview(assistant) {
+    const events = Array.isArray(assistant?.toolEvents) ? assistant.toolEvents : [];
+    const last = events[events.length - 1];
+    if (last) {
+      const name = String(last.name || 'tool');
+      const detail = last.command || last.args?.url || last.args?.selector || last.args?.text || '';
+      const brief = clipAction(detail || name, 72);
+      const status = last.status || 'pending';
+      if (status === 'pending' || status === 'requesting') {
+        return last.approval === 'requesting' || status === 'requesting'
+          ? `Awaiting approval: ${clipAction(name, 50)}`
+          : `Queued: ${brief}`;
+      }
+      if (status === 'running') return `${last.command ? 'Running' : `Tool ${name}`}: ${brief}`;
+      if (status === 'error') return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief} · failed`;
+      if (status === 'denied') return `Denied: ${clipAction(name, 50)}`;
+      if (status === 'stopped') return `Stopped: ${clipAction(name, 50)}`;
+      return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief}`;
+    }
+    if (assistant?.reasoning && !assistant?.text) {
+      const lines = String(assistant.reasoning).split('\n').filter((line) => line.trim());
+      return `Thinking: ${clipAction(lines[lines.length - 1] || '', 72)}`;
+    }
+    if (assistant?.text) return 'Writing response…';
+    return 'Waiting for model…';
+  }
+
+  function workingState() {
+    const session = active();
+    const assistant = activeAssistant(session);
+    const events = Array.isArray(assistant?.toolEvents) ? assistant.toolEvents : [];
+    const running = events.filter((ev) => ['running', 'pending', 'requesting'].includes(ev?.status || 'pending')).length;
+    const startedAt = runtime.workingStartedAt || assistant?.startedAt || 0;
+    return {
+      busy: !!runtime.busy,
+      elapsedMs: runtime.busy ? Math.max(0, Date.now() - startedAt) : 0,
+      toolCalls: events.length,
+      thoughts: Number(assistant?.thoughts) || 0,
+      running,
+      lastAction: runtime.busy ? lastActionPreview(assistant) : '',
+      assistantId: assistant?.id || '',
+      streaming: !!assistant?.streaming
+    };
+  }
+
+  function workingStripHtml() {
+    const state = workingState();
+    if (!state.busy) return '';
+    return `
+      <div class="ai-working-line" role="status">
+        <span class="ai-working-dot" aria-hidden="true">●</span>
+        <span class="ai-working-label">Working ${esc(formatDuration(state.elapsedMs))}</span>
+        <span class="ai-working-sep">·</span>
+        <span class="ai-working-count" data-working-tools>${state.toolCalls} tool calls</span>
+        <span class="ai-working-sep">·</span>
+        <span class="ai-working-count" data-working-thoughts>${state.thoughts} thoughts</span>
+        <span class="ai-working-sep">·</span>
+        <span class="ai-working-count" data-working-running>${state.running} running</span>
+      </div>
+      <div class="ai-working-action">${esc(state.lastAction)}</div>
+      ${state.streaming ? '<div class="ai-tinkering"><span class="ai-typing" aria-hidden="true"><i></i><i></i><i></i></span> <span>Tinkering…</span></div>' : ''}
+    `;
+  }
+
+  function renderContextMemoryCard(session = active()) {
+    const box = $('#aiContextMemoryCard');
+    if (!box) return;
+    const mem = session?.contextMemory;
+    if (!mem || !mem.summary) {
+      box.hidden = true;
+      box.innerHTML = '';
+      runtime.memoryCardSig = '';
+      return;
+    }
+    const expanded = !!session.contextMemoryExpanded;
+    const sig = `${session.id || ''}|${mem.updatedAt || 0}|${mem.compressedCount || 0}|${String(mem.summary).length}|${expanded ? '1' : '0'}`;
+    box.hidden = false;
+    if (runtime.memoryCardSig === sig && box.innerHTML) return;
+    runtime.memoryCardSig = sig;
+    box.innerHTML = `
+      <details class="ai-context-memory" data-context-memory${expanded ? ' open' : ''}>
+        <summary class="ai-cm-head">
+          <span class="ai-cm-title">Context Memory</span>
+          <span class="ai-cm-badge">Active Summary</span>
+          <span class="ai-cm-sub">Older turns compressed · Tap to view</span>
+        </summary>
+        <div class="ai-cm-body">
+          <div class="ai-cm-meta">${Number(mem.compressedCount) || 0} older messages summarized · originals kept on-device</div>
+          <pre class="ai-cm-summary-text">${esc(mem.summary)}</pre>
+        </div>
+      </details>`;
+  }
+
+  function renderWorkingStrip() {
+    const strip = $('#aiWorkingStrip');
+    if (!strip) return;
+    if (!runtime.busy) {
+      strip.hidden = true;
+      strip.innerHTML = '';
+      return;
+    }
+    strip.hidden = false;
+    strip.innerHTML = workingStripHtml();
+    const session = active();
+    const assistant = activeAssistant(session);
+    if (assistant?.streaming) {
+      try {
+        const timeEl = document.querySelector?.(`.ai-usage-bar[data-usage-mid="${assistant.id}"] .ai-usage-time`);
+        if (timeEl) timeEl.textContent = `◷ ${formatDuration(Date.now() - (assistant.startedAt || Date.now()))}`;
+      } catch { /* ignore */ }
+    }
+  }
+
+  function renderThreadFooter() {
+    const session = active();
+    renderContextMemoryCard(session);
+    renderWorkingStrip();
+  }
+
+  function startWorkingTimer(assistant) {
+    stopWorkingTimer();
+    runtime.workingStartedAt = assistant?.startedAt || Date.now();
+    if (typeof setInterval === 'function') {
+      runtime.workingTimer = setInterval(() => {
+        if (!runtime.busy) { stopWorkingTimer(); return; }
+        renderWorkingStrip();
+      }, 500);
+      if (runtime.workingTimer && typeof runtime.workingTimer.unref === 'function') runtime.workingTimer.unref();
+    }
+    renderWorkingStrip();
+  }
+
+  function stopWorkingTimer() {
+    if (runtime.workingTimer && typeof clearInterval === 'function') {
+      try { clearInterval(runtime.workingTimer); } catch { /* ignore */ }
+    }
+    runtime.workingTimer = null;
+    runtime.workingStartedAt = 0;
   }
 
   function renderAssistantControls() {
@@ -594,6 +925,7 @@
 
     if (!messages.length) {
       log.innerHTML = '';
+      renderThreadFooter();
       if (scroll) scroll.scrollTop = 0;
       return;
     }
@@ -605,8 +937,9 @@
 
     log.innerHTML = messages.map((message, index) => message.role === 'user'
       ? userMessageHtml(message)
-      : assistantMessageHtml(message, index === lastAssistantIndex)
+      : assistantMessageHtml(message, index === lastAssistantIndex, session)
     ).join('');
+    renderThreadFooter();
 
     if (scroll && (nearBottom || runtime.busy)) {
       scroll.scrollTop = scroll.scrollHeight;
@@ -724,7 +1057,7 @@
     return `<details class="ai-reason ai-think"><summary><span class="ai-think-glyph">✧</span> ${title} · ${chars} chars</summary><pre>${esc(message.reasoning)}</pre></details>`;
   }
 
-  function assistantMessageHtml(message, isLast) {
+  function assistantMessageHtml(message, isLast, session = active()) {
     const hasText = !!message.text;
     const body = hasText
       ? md(message.text)
@@ -753,6 +1086,7 @@
         ${tools}
         ${reasoning}
         <div class="ai-bubble md" data-bubble>${body}${error}</div>
+        ${usageBarHtml(message, session)}
         <div class="ai-msg-foot">
           <span class="ai-meta">${esc(timeLabel(message.at))}${stopped ? ' · stopped' : ''}</span>
           <span class="ai-actions">
@@ -832,6 +1166,7 @@
       const reason = node.querySelector('.ai-reason');
       if (reason) reason.remove();
     }
+    renderThreadFooter();
     const scroll = $('#aiChatScroll');
     if (scroll) {
       const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 140;
@@ -890,7 +1225,12 @@
   }
 
   async function buildHistory(session, { vision = false } = {}) {
-    const usable = (session.messages || []).filter((m) => (m.role === 'user' || m.role === 'assistant')
+    const all = Array.isArray(session?.messages) ? session.messages : [];
+    const mem = session?.contextMemory;
+    const skip = mem?.summary
+      ? Math.max(0, Math.min(Number(mem.compressedCount) || 0, all.length))
+      : 0;
+    const usable = all.slice(skip).filter((m) => (m.role === 'user' || m.role === 'assistant')
       && (m.text || (Array.isArray(m.attachments) && m.attachments.length)));
     const windowed = usable.slice(-20);
     const merged = [];
@@ -908,7 +1248,7 @@
     return typeof window !== 'undefined' && window.PDLBrowserAgent && typeof window.PDLBrowserAgent.toolDefinitions === 'function';
   }
 
-  function systemPrompt(contextBlock) {
+  function systemPrompt(contextBlock, compressedContext = '') {
     const modeInstructions = [];
     if (runtime.prefs.plan) modeInstructions.push('Plan mode is enabled: begin with a short, actionable numbered plan, then provide the answer or implementation.');
     if (runtime.prefs.reasoning === 'low') modeInstructions.push('Use concise reasoning and focus on the answer. Do not reveal hidden chain-of-thought.');
@@ -927,6 +1267,7 @@
       'When a shell command should be executed on the device (for example npm install, npm run build, python3 app.py or apt install), put that command alone in a fenced ```run block. The app shows a Run button that executes it in the on-device Ubuntu terminal.',
       toolNote,
       ...modeInstructions,
+      compressedContext || '',
       window.PDLSettings?.contextPrompt?.() || '',
       window.PDLMemory?.buildContext?.() || '',
       contextBlock ? `\nProject context follows.\n\n${contextBlock}` : ''
@@ -1047,8 +1388,11 @@
       autoTitle(session, text);
       touch(session);
       saveSessions();
+      maybeCompressContext(session, target);
       render();
       scrollToBottom();
+    } else {
+      maybeCompressContext(session, target);
     }
 
     const assistant = {
@@ -1060,6 +1404,11 @@
       model: target.model,
       createdAt: Date.now(),
       at: Date.now(),
+      startedAt: Date.now(),
+      durationMs: null,
+      usage: null,
+      thoughts: 0,
+      contextUsage: null,
       streaming: true,
       toolEvents: []
     };
@@ -1071,6 +1420,7 @@
     runtime.busy = true;
     runtime.abort = new AbortController();
     renderComposer();
+    startWorkingTimer(assistant);
 
     let contextBlock = '';
     try { contextBlock = await buildProjectContext(); } catch { contextBlock = ''; }
@@ -1083,6 +1433,7 @@
     const loopMessages = history.map((m) => ({ role: m.role, content: m.content }));
     const tools = browserToolsAvailable() ? window.PDLBrowserAgent.toolDefinitions() : [];
     const thinkingEnabled = runtime.prefs.thinking !== false;
+    const compressedContext = contextMemoryBlock(session);
     let limitReached = false;
 
     try {
@@ -1095,10 +1446,11 @@
         const textBeforeRound = assistant.text;
         let roundDelta = false;
         let separatorAdded = false;
+        let roundThoughtStarted = false;
         const result = await window.PDLProviders.streamComplete({
           providerId: target.providerId,
           model: target.model,
-          system: systemPrompt(contextBlock),
+          system: systemPrompt(contextBlock, compressedContext),
           messages: loopMessages,
           maxTokens: 4096,
           temperature: 0.45,
@@ -1110,7 +1462,13 @@
           onDelta: (piece, meta = {}) => {
             if (!piece) return;
             if (meta.reasoning) {
-              if (thinkingEnabled) assistant.reasoning += piece;
+              if (thinkingEnabled) {
+                if (!roundThoughtStarted) {
+                  roundThoughtStarted = true;
+                  assistant.thoughts = (Number(assistant.thoughts) || 0) + 1;
+                }
+                assistant.reasoning += piece;
+              }
             } else {
               if (!roundDelta && textBeforeRound) {
                 assistant.text += '\n\n';
@@ -1124,7 +1482,12 @@
         });
 
         if (result) {
-          if (result.reasoning && thinkingEnabled && !assistant.reasoning) assistant.reasoning = result.reasoning;
+          const roundUsage = normalizeUsage(result.usage);
+          if (roundUsage) assistant.usage = accumulateUsage(assistant.usage, roundUsage);
+          if (result.reasoning && thinkingEnabled && !assistant.reasoning) {
+            assistant.reasoning = result.reasoning;
+            if (!assistant.thoughts) assistant.thoughts = 1;
+          }
           if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
           if (result.modelSwitchedFrom) {
             assistant.modelSwitchedFrom = result.modelSwitchedFrom;
@@ -1267,9 +1630,17 @@
       clearTimeout(runtime.renderTimer);
       runtime.renderTimer = null;
     }
+    stopWorkingTimer();
     assistant.streaming = false;
     assistant.stopped = !!stopped;
     assistant.at = Date.now();
+    if (assistant.durationMs == null) {
+      const endedAt = Date.now();
+      assistant.durationMs = Math.max(0, endedAt - (assistant.startedAt || endedAt));
+    }
+    if (assistant.provider || assistant.model) {
+      assistant.contextUsage = contextUsage({ providerId: assistant.provider, model: assistant.model }, session);
+    }
     if (stopped && !assistant.text && !assistant.reasoning) {
       assistant.error = 'Generation stopped before any text arrived.';
     }
@@ -1310,6 +1681,10 @@
       if (messages[i].role === 'user') { user = messages[i]; break; }
     }
     if (!user) return;
+    if (session.contextMemory && index < (Number(session.contextMemory.compressedCount) || 0)) {
+      delete session.contextMemory;
+      delete session.contextMemoryExpanded;
+    }
     messages.splice(index);
     saveSessions();
     render();
@@ -2051,6 +2426,16 @@
       tab.addEventListener('click', () => showTab(tab.dataset.aiTab));
     });
 
+    $('#aiThreadFooter')?.addEventListener('toggle', (event) => {
+      const details = event.target;
+      if (!details || !details.classList || !details.classList.contains('ai-context-memory')) return;
+      const session = active();
+      if (!session) return;
+      session.contextMemoryExpanded = !!details.open;
+      saveSessions();
+      renderContextMemoryCard(session);
+    }, true);
+
     $('#aiChatLog')?.addEventListener('toggle', (event) => {
       const card = event.target;
       if (!card || !card.classList || !card.classList.contains('ai-tool-card')) return;
@@ -2117,6 +2502,12 @@
     send,
     stop,
     sessions: () => runtime.sessions.slice(),
-    usage: () => window.PDLProviders.getUsage()
+    usage: () => window.PDLProviders.getUsage(),
+    contextUsage: (target = null, session = null) => contextUsage(target || {}, session || active()),
+    contextMemory: () => active()?.contextMemory || null,
+    workingState,
+    tickWorking: () => renderWorkingStrip(),
+    formatDuration,
+    formatTokens
   };
 })();
