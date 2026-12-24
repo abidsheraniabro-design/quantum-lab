@@ -13,6 +13,8 @@ import android.content.pm.Signature;
 import android.content.pm.SigningInfo;
 import android.net.Uri;
 import android.os.Build;
+import android.os.Handler;
+import android.os.Looper;
 import android.provider.Settings;
 import android.util.Log;
 
@@ -49,6 +51,7 @@ final class AppUpdater {
     private static final String TAG = "QuantumLabUpdater";
     private static final String ACTION_INSTALL_RESULT = "com.pocketdevlab.app.ACTION_SELF_UPDATE_RESULT";
     private static final long MAX_APK_BYTES = 150L * 1024L * 1024L;
+    private static final long INSTALL_CALLBACK_TIMEOUT_MS = 20_000L;
     private static final String KEY_MISMATCH_MESSAGE =
             "Signing key mismatch: the downloaded APK is signed with a different certificate than the installed app. "
                     + "Android cannot update it in place, so uninstall required because signing key differs. "
@@ -65,10 +68,12 @@ final class AppUpdater {
         t.setDaemon(true);
         return t;
     });
+    private final Handler mainHandler = new Handler(Looper.getMainLooper());
     private BroadcastReceiver installReceiver;
-    private File pendingApkFile;
-    private String pendingExpectedSha;
-    private String pendingReleasePageUrl = "";
+    private volatile File pendingApkFile;
+    private volatile String pendingExpectedSha;
+    private volatile String pendingReleasePageUrl = "";
+    private Runnable installCallbackTimeout;
     private volatile boolean busy = false;
 
     AppUpdater(Activity activity, EventCallback callback) {
@@ -78,6 +83,7 @@ final class AppUpdater {
     }
 
     void shutdown() {
+        cancelInstallCallbackTimeout();
         if (installReceiver != null) {
             try { activity.unregisterReceiver(installReceiver); } catch (Exception ignored) { }
             installReceiver = null;
@@ -94,7 +100,7 @@ final class AppUpdater {
             obj.put("canRequestPackageInstalls", canInstall);
             obj.put("sdkInt", Build.VERSION.SDK_INT);
             obj.put("packageName", activity.getPackageName());
-            obj.put("versionName", pkg != null && pkg.versionName != null ? pkg.versionName : "1.5.7");
+            obj.put("versionName", pkg != null && pkg.versionName != null ? pkg.versionName : "1.5.9");
             obj.put("versionCode", pkg != null ? getVersionCode(pkg) : 1L);
             obj.put("installerMode", usesFileProviderFallback() ? "file_provider" : "package_installer");
             JSONArray certs = new JSONArray();
@@ -155,6 +161,7 @@ final class AppUpdater {
                     releasePageUrl, 0);
             return false;
         }
+        cancelInstallCallbackTimeout();
         busy = true;
         executor.execute(() -> {
             File apkFile = null;
@@ -204,9 +211,15 @@ final class AppUpdater {
                     return;
                 }
 
+                File previousPending = pendingApkFile;
+                if (previousPending != null && !previousPending.equals(apkFile)) {
+                    deleteQuietly(previousPending);
+                }
                 pendingApkFile = apkFile;
                 pendingExpectedSha = expectedSha.toLowerCase(Locale.US);
                 pendingReleasePageUrl = releasePageUrl == null ? "" : releasePageUrl;
+                // HTTP connections and file streams are already closed here (try-with-resources + disconnect).
+                // Clear the busy/download-job flag before handing off so the UI cannot stay stuck.
                 busy = false;
                 emitState("ready_to_install",
                         "Verified SHA-256 checksum and signing certificate. Ready to install.",
@@ -243,30 +256,22 @@ final class AppUpdater {
                 emitState("verifying", "Re-verifying staged APK before install…", page, 97);
                 String actualSha = sha256File(apkFile);
                 if (!expectedSha.equalsIgnoreCase(actualSha)) {
-                    deleteQuietly(apkFile);
-                    pendingApkFile = null;
-                    pendingExpectedSha = null;
+                    clearPendingApk(true);
                     throw new SecurityException("Staged APK checksum changed after download.");
                 }
                 PackageInfo archiveInfo = getArchivePackageInfo(apkFile.getAbsolutePath());
                 if (archiveInfo == null) {
-                    deleteQuietly(apkFile);
-                    pendingApkFile = null;
-                    pendingExpectedSha = null;
+                    clearPendingApk(true);
                     throw new IOException("Downloaded file is not a valid Android APK.");
                 }
                 if (!activity.getPackageName().equals(archiveInfo.packageName)) {
-                    deleteQuietly(apkFile);
-                    pendingApkFile = null;
-                    pendingExpectedSha = null;
+                    clearPendingApk(true);
                     throw new SecurityException("Package ID mismatch: " + archiveInfo.packageName);
                 }
                 List<String> installedCerts = extractCertSha256s(getSelfPackageInfo());
                 List<String> downloadedCerts = extractCertSha256s(archiveInfo);
                 if (!certificatesMatch(installedCerts, downloadedCerts)) {
-                    deleteQuietly(apkFile);
-                    pendingApkFile = null;
-                    pendingExpectedSha = null;
+                    clearPendingApk(true);
                     emitKeyMismatch(page, installedCerts, downloadedCerts);
                     return;
                 }
@@ -297,23 +302,42 @@ final class AppUpdater {
         params.setAppPackageName(activity.getPackageName());
         params.setSize(apkFile.length());
         int sessionId = installer.createSession(params);
-        try (PackageInstaller.Session session = installer.openSession(sessionId);
-             FileInputStream fis = new FileInputStream(apkFile);
-             OutputStream out = session.openWrite("update.apk", 0, apkFile.length())) {
-            byte[] buf = new byte[64 * 1024];
-            int n;
-            while ((n = fis.read(buf)) != -1) {
-                out.write(buf, 0, n);
+        PackageInstaller.Session session = null;
+        try {
+            session = installer.openSession(sessionId);
+            // Close the write stream before commit(); PackageInstallerSession throws
+            // IllegalStateException("Files still open") if any session stream is open.
+            try (FileInputStream fis = new FileInputStream(apkFile);
+                 OutputStream out = session.openWrite("update.apk", 0, apkFile.length())) {
+                byte[] buf = new byte[64 * 1024];
+                int n;
+                while ((n = fis.read(buf)) != -1) {
+                    out.write(buf, 0, n);
+                }
+                out.flush();
+                session.fsync(out);
             }
-            session.fsync(out);
             Intent callbackIntent = new Intent(ACTION_INSTALL_RESULT);
             callbackIntent.setPackage(activity.getPackageName());
+            callbackIntent.putExtra("sessionId", sessionId);
             int flags = PendingIntent.FLAG_UPDATE_CURRENT;
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
                 flags |= PendingIntent.FLAG_MUTABLE;
             }
             PendingIntent pi = PendingIntent.getBroadcast(activity, sessionId, callbackIntent, flags);
             session.commit(pi.getIntentSender());
+            Log.i(TAG, "PackageInstaller session " + sessionId + " committed; waiting for callback");
+            scheduleInstallCallbackTimeout(sessionId);
+        } catch (Exception e) {
+            if (session != null) {
+                try { session.abandon(); } catch (Exception ignored) { }
+            }
+            if (e instanceof IOException) throw (IOException) e;
+            throw new IOException("Package installer failed: " + e.getMessage(), e);
+        } finally {
+            if (session != null) {
+                try { session.close(); } catch (Exception ignored) { }
+            }
         }
     }
 
@@ -341,27 +365,45 @@ final class AppUpdater {
         installReceiver = new BroadcastReceiver() {
             @Override
             public void onReceive(Context context, Intent intent) {
+                cancelInstallCallbackTimeout();
                 int status = intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE);
                 String message = intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE);
+                Log.i(TAG, "PackageInstaller callback status=" + status + " message=" + message);
                 if (status == PackageInstaller.STATUS_PENDING_USER_ACTION) {
-                    Intent confirmIntent = intent.getParcelableExtra(Intent.EXTRA_INTENT);
-                    if (confirmIntent != null) {
-                        confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-                        activity.startActivity(confirmIntent);
+                    Intent confirmIntent = getConfirmIntent(intent);
+                    if (confirmIntent == null) {
+                        Log.e(TAG, "STATUS_PENDING_USER_ACTION without EXTRA_INTENT");
+                        emitState("error",
+                                "Android did not provide the install confirmation dialog. Tap Install now to retry, or open the release page.",
+                                pendingReleasePageUrl, 0);
+                        return;
                     }
+                    confirmIntent.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                    activity.runOnUiThread(() -> {
+                        try {
+                            Log.i(TAG, "Launching Android install confirmation dialog");
+                            activity.startActivity(confirmIntent);
+                            emitState("installing",
+                                    "Android install dialog opened. Tap Install to continue.",
+                                    pendingReleasePageUrl, 99, true);
+                        } catch (Exception e) {
+                            Log.e(TAG, "Unable to launch install confirmation dialog", e);
+                            emitState("error",
+                                    "Unable to open Android install dialog: "
+                                            + (e.getMessage() != null ? e.getMessage() : "unknown error")
+                                            + ". Tap Install now to retry, or open the release page.",
+                                    pendingReleasePageUrl, 0);
+                        }
+                    });
                     return;
                 }
                 if (status == PackageInstaller.STATUS_SUCCESS) {
-                    deleteQuietly(pendingApkFile);
-                    pendingApkFile = null;
-                    pendingExpectedSha = null;
+                    clearPendingApk(true);
                     emitState("installed", "Update installed! Tap Restart to launch the new version.",
                             pendingReleasePageUrl, 100);
                     return;
                 }
-                deleteQuietly(pendingApkFile);
-                pendingApkFile = null;
-                pendingExpectedSha = null;
+                clearPendingApk(true);
                 String detail = message != null && !message.isEmpty() ? message : ("Installer status " + status);
                 if (detail.toUpperCase(Locale.US).contains("INCOMPATIBLE")
                         || detail.toUpperCase(Locale.US).contains("SIGNATURE")) {
@@ -373,10 +415,53 @@ final class AppUpdater {
         };
         IntentFilter filter = new IntentFilter(ACTION_INSTALL_RESULT);
         if (Build.VERSION.SDK_INT >= 33) {
-            activity.registerReceiver(installReceiver, filter, Context.RECEIVER_NOT_EXPORTED);
+            // PackageInstaller delivers its result through a PendingIntent from the
+            // system; RECEIVER_NOT_EXPORTED can drop that callback on Android 13+.
+            activity.registerReceiver(installReceiver, filter, Context.RECEIVER_EXPORTED);
         } else {
             activity.registerReceiver(installReceiver, filter);
         }
+    }
+
+    @SuppressWarnings("deprecation")
+    private static Intent getConfirmIntent(Intent intent) {
+        if (Build.VERSION.SDK_INT >= 33) {
+            return intent.getParcelableExtra(Intent.EXTRA_INTENT, Intent.class);
+        }
+        return intent.getParcelableExtra(Intent.EXTRA_INTENT);
+    }
+
+    private void scheduleInstallCallbackTimeout(int sessionId) {
+        cancelInstallCallbackTimeout();
+        installCallbackTimeout = () -> {
+            installCallbackTimeout = null;
+            Log.e(TAG, "No PackageInstaller callback within "
+                    + INSTALL_CALLBACK_TIMEOUT_MS + "ms for session " + sessionId);
+            emitState("error",
+                    "No Android install dialog appeared within 20 seconds. Tap Install now to retry, or open the release page.",
+                    pendingReleasePageUrl, 0);
+        };
+        mainHandler.postDelayed(installCallbackTimeout, INSTALL_CALLBACK_TIMEOUT_MS);
+    }
+
+    private void cancelInstallCallbackTimeout() {
+        if (installCallbackTimeout != null) {
+            mainHandler.removeCallbacks(installCallbackTimeout);
+            installCallbackTimeout = null;
+        }
+    }
+
+    private void clearPendingApk(boolean deleteFile) {
+        File file = pendingApkFile;
+        pendingApkFile = null;
+        pendingExpectedSha = null;
+        if (deleteFile) deleteQuietly(file);
+    }
+
+    private boolean hasPendingVerifiedApk() {
+        File file = pendingApkFile;
+        String sha = pendingExpectedSha;
+        return file != null && file.isFile() && sha != null && !sha.isEmpty();
     }
 
     private void emitKeyMismatch(String releasePageUrl, List<String> installed, List<String> downloaded) {
@@ -387,16 +472,23 @@ final class AppUpdater {
             payload.put("releasePageUrl", releasePageUrl == null ? "" : releasePageUrl);
             payload.put("installedCert", installed.isEmpty() ? "" : installed.get(0));
             payload.put("downloadedCert", downloaded.isEmpty() ? "" : downloaded.get(0));
+            payload.put("pendingVerified", false);
         } catch (Exception ignored) { }
         callback.onEvent("updater-state", payload);
     }
 
     private void emitState(String state, String message, String releasePageUrl, int percent) {
+        emitState(state, message, releasePageUrl, percent, false);
+    }
+
+    private void emitState(String state, String message, String releasePageUrl, int percent, boolean awaitingUser) {
         JSONObject payload = new JSONObject();
         try {
             payload.put("state", state);
             payload.put("message", message);
             payload.put("percent", percent);
+            payload.put("pendingVerified", hasPendingVerifiedApk());
+            payload.put("awaitingUser", awaitingUser);
             if (releasePageUrl != null && !releasePageUrl.isEmpty()) {
                 payload.put("releasePageUrl", releasePageUrl);
             }

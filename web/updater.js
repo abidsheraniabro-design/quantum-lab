@@ -176,7 +176,7 @@
     };
   }
 
-  function createUpdateStateMachine(initialVersion = '1.5.8') {
+  function createUpdateStateMachine(initialVersion = '1.5.9') {
     const state = {
       // idle | checking | up_to_date | available | needs_permission | downloading | verifying |
       // ready_to_install | installing | installed | key_mismatch | browser_fallback | error
@@ -187,7 +187,10 @@
       percent: 0,
       releaseInfo: null,
       releasePageUrl: FALLBACK_RELEASE_URL,
-      nativeCapability: null
+      nativeCapability: null,
+      pendingVerifiedApk: false,
+      downloadJobActive: false,
+      awaitingUser: false
     };
     const listeners = new Set();
 
@@ -213,7 +216,7 @@
     };
   }
 
-  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.8');
+  const machine = createUpdateStateMachine(window.PDLSettings?.version || '1.5.9');
 
   function lastReleasePageUrl() {
     return machine.state().releasePageUrl || FALLBACK_RELEASE_URL;
@@ -231,18 +234,94 @@
     }
   }
 
+  const INSTALL_CALLBACK_TIMEOUT_MS = 20000;
+  let installCallbackTimeout = null;
+  let progressListener = null;
+
+  function clearInstallCallbackTimeout() {
+    if (installCallbackTimeout !== null) {
+      clearTimeout(installCallbackTimeout);
+      installCallbackTimeout = null;
+    }
+  }
+
+  function cleanupProgressListener() {
+    if (progressListener) {
+      window.removeEventListener('ql:download-progress', progressListener);
+      progressListener = null;
+    }
+  }
+
+  function resetStaleDownloadJob() {
+    cleanupProgressListener();
+    if (downloadTracker && typeof downloadTracker.reset === 'function') {
+      try { downloadTracker.reset(); } catch { /* ignore */ }
+    }
+  }
+
+  function armInstallCallbackTimeout(releasePageUrl) {
+    clearInstallCallbackTimeout();
+    installCallbackTimeout = setTimeout(() => {
+      installCallbackTimeout = null;
+      const st = machine.state();
+      if (st.status !== 'installing') return;
+      machine.transition('error', {
+        message: 'No Android install dialog appeared within 20 seconds. Tap Install now to retry, or open the release page.',
+        percent: 0,
+        releasePageUrl: releasePageUrl || st.releasePageUrl || FALLBACK_RELEASE_URL,
+        pendingVerifiedApk: st.pendingVerifiedApk,
+        downloadJobActive: false,
+        awaitingUser: false
+      });
+    }, INSTALL_CALLBACK_TIMEOUT_MS);
+  }
+
+  function resetStaleState() {
+    const st = machine.state();
+    if (st.status === 'downloading' || st.status === 'verifying' || st.status === 'installing') return;
+    clearInstallCallbackTimeout();
+    resetStaleDownloadJob();
+    if (st.downloadJobActive || st.awaitingUser) {
+      machine.transition(st.status, { downloadJobActive: false, awaitingUser: false });
+    }
+  }
+
   if (typeof window !== 'undefined' && typeof window.addEventListener === 'function') {
     window.addEventListener('ql:updater-event', (event) => {
       const d = event.detail || {};
       const nextStatus = d.state || 'error';
-      const releasePageUrl = d.releasePageUrl || machine.state().releasePageUrl || FALLBACK_RELEASE_URL;
+      const prev = machine.state();
+      const releasePageUrl = d.releasePageUrl || prev.releasePageUrl || FALLBACK_RELEASE_URL;
+      let pendingVerifiedApk;
+      if (typeof d.pendingVerified === 'boolean') pendingVerifiedApk = d.pendingVerified;
+      else if (nextStatus === 'ready_to_install' || nextStatus === 'installing') pendingVerifiedApk = true;
+      else if (nextStatus === 'installed' || nextStatus === 'key_mismatch') pendingVerifiedApk = false;
+      else pendingVerifiedApk = !!prev.pendingVerifiedApk;
+
       machine.transition(nextStatus, {
         message: d.message || '',
         percent: Number(d.percent) || 0,
         releasePageUrl,
-        installedCert: d.installedCert || machine.state().installedCert || '',
-        downloadedCert: d.downloadedCert || machine.state().downloadedCert || ''
+        installedCert: d.installedCert || prev.installedCert || '',
+        downloadedCert: d.downloadedCert || prev.downloadedCert || '',
+        pendingVerifiedApk,
+        downloadJobActive: nextStatus === 'downloading' || nextStatus === 'verifying',
+        awaitingUser: d.awaitingUser === true
       });
+
+      if (nextStatus === 'ready_to_install') {
+        clearInstallCallbackTimeout();
+        resetStaleDownloadJob();
+      } else if (nextStatus === 'downloading' || nextStatus === 'verifying') {
+        clearInstallCallbackTimeout();
+      } else if (nextStatus === 'installing') {
+        if (d.awaitingUser === true) clearInstallCallbackTimeout();
+        else armInstallCallbackTimeout(releasePageUrl);
+      } else if (nextStatus === 'installed' || nextStatus === 'key_mismatch' || nextStatus === 'error') {
+        clearInstallCallbackTimeout();
+        resetStaleDownloadJob();
+      }
+
       if (nextStatus === 'ready_to_install') {
         const native = window.PDLNative;
         if (native && typeof native.updaterVerifyAndInstall === 'function') {
@@ -251,19 +330,25 @@
             if (started === false) {
               machine.transition('error', {
                 message: 'Verified update could not be installed. Please retry from the Updates panel.',
-                releasePageUrl
+                releasePageUrl,
+                pendingVerifiedApk: true,
+                downloadJobActive: false
               });
             }
           } catch (err) {
             machine.transition('error', {
               message: `Install handoff failed: ${err?.message || 'unknown error'}`,
-              releasePageUrl
+              releasePageUrl,
+              pendingVerifiedApk: true,
+              downloadJobActive: false
             });
           }
         } else {
           machine.transition('error', {
             message: 'Native installer bridge is unavailable. Open the release page to install manually.',
-            releasePageUrl
+            releasePageUrl,
+            pendingVerifiedApk: false,
+            downloadJobActive: false
           });
         }
       }
@@ -354,11 +439,19 @@
       return false;
     }
 
+    clearInstallCallbackTimeout();
+    resetStaleDownloadJob();
+    if (downloadTracker && typeof downloadTracker.startDownload === 'function') {
+      downloadTracker.startDownload();
+    }
     machine.transition('downloading', {
       nativeCapability: capability,
       message: 'Starting verified download…',
       percent: downloadTracker && downloadTracker.totalBytes ? 5 : 2,
-      releasePageUrl
+      releasePageUrl,
+      pendingVerifiedApk: false,
+      downloadJobActive: true,
+      awaitingUser: false
     });
 
     let started = false;
@@ -390,50 +483,86 @@
     // For now, we'll also listen for the existing ql:updater-event
     // percent updates and map them to the DownloadTracker.
     if (downloadTracker) {
-      const progressHandler = (event) => {
+      cleanupProgressListener();
+      progressListener = (event) => {
         const d = event.detail || {};
         const percent = Number(d.percent) || 0;
+        const st = machine.state();
+        if (st.status !== 'downloading' && st.status !== 'verifying') return;
         const received = downloadTracker.receivedBytes || 0;
         const total = downloadTracker.totalBytes;
         const speed = d.speed != null ? d.speed : null;
-        const eta = d.eta != null ? d.eta : null;
         if (total !== null) {
           downloadTracker.updateProgress(received || total * percent / 100);
-        } else {
-          // Indeterminate progress - just update elapsed + speed if available
-          if (speed !== null) {
-            downloadTracker.smoothedSpeed = speed;
-          }
+        } else if (speed !== null) {
+          downloadTracker.smoothedSpeed = speed;
         }
-        // Update machine state percent for UI
         machine.transition('downloading', {
           message: d.message || 'Downloading…',
           percent,
-          releasePageUrl
+          releasePageUrl,
+          downloadJobActive: true
         });
       };
-      window.addEventListener('ql:download-progress', progressHandler);
-      // Clean up on unsubscribe / state change
-      const cleanup = () => window.removeEventListener('ql:download-progress', progressHandler);
-      // Will be cleaned up when the machine resets or on unload
-      if (window.PDLUpdater && window.PDLUpdater.subscribe) {
-        window.PDLUpdater.subscribe(cleanup);
-      }
+      window.addEventListener('ql:download-progress', progressListener);
     }
 
     return true;
   }
 
   function verifyAndInstall() {
+    const st = machine.state();
+    const releasePageUrl = st.releasePageUrl || lastReleasePageUrl();
     const native = window.PDLNative;
     if (!native || typeof native.updaterVerifyAndInstall !== 'function') {
       machine.transition('browser_fallback', {
         message: 'In-app APK self-update runs inside the Android APK. Open the release page to install manually.',
-        releasePageUrl: lastReleasePageUrl()
+        releasePageUrl,
+        pendingVerifiedApk: st.pendingVerifiedApk,
+        downloadJobActive: false
       });
       return false;
     }
-    return Boolean(native.updaterVerifyAndInstall(lastReleasePageUrl()));
+    const canRetry = st.pendingVerifiedApk || st.status === 'ready_to_install' || st.status === 'installing';
+    if (!canRetry) {
+      machine.transition('error', {
+        message: 'No verified update is ready. Check for updates and download again.',
+        releasePageUrl,
+        pendingVerifiedApk: false,
+        downloadJobActive: false
+      });
+      return false;
+    }
+    try {
+      const started = native.updaterVerifyAndInstall(releasePageUrl);
+      if (started === false) {
+        machine.transition('error', {
+          message: 'Verified update could not be installed. Please retry from the Updates panel.',
+          releasePageUrl,
+          pendingVerifiedApk: !!st.pendingVerifiedApk,
+          downloadJobActive: false
+        });
+        return false;
+      }
+      resetStaleDownloadJob();
+      machine.transition('installing', {
+        message: 'Starting Android package installer…',
+        percent: Math.max(98, Number(st.percent) || 0),
+        releasePageUrl,
+        pendingVerifiedApk: true,
+        downloadJobActive: false
+      });
+      armInstallCallbackTimeout(releasePageUrl);
+      return true;
+    } catch (err) {
+      machine.transition('error', {
+        message: `Install failed to start: ${err?.message || 'unknown error'}`,
+        releasePageUrl,
+        pendingVerifiedApk: !!st.pendingVerifiedApk,
+        downloadJobActive: false
+      });
+      return false;
+    }
   }
 
   function openUnknownSourcesSettings() {
@@ -463,6 +592,8 @@
     checkForUpdates,
     startInstall,
     verifyAndInstall,
+    resetStaleState,
+    INSTALL_CALLBACK_TIMEOUT_MS,
     openUnknownSourcesSettings,
     relaunchApp
   };

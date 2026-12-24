@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.5.8';
+  const APP_VERSION = '1.5.9';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1246,6 +1246,7 @@
         <div class="set-actions">
           <button type="button" class="btn primary sm" data-set-action="check-updates">Check for updates</button>
           <button type="button" class="btn primary sm" id="updaterInstallBtn" data-set-action="updater-install" hidden>Download &amp; install</button>
+          <button type="button" class="btn primary sm" id="updaterInstallNowBtn" data-set-action="updater-install-now" hidden>Install now</button>
           <button type="button" class="btn ghost sm" id="updaterPermissionBtn" data-set-action="updater-permission" hidden>Allow installs</button>
           <button type="button" class="btn ghost sm" id="updaterRestartBtn" data-set-action="updater-restart" hidden>Restart</button>
           <button type="button" class="btn ghost sm" id="updaterReleaseBtn" data-set-action="updater-open-release" hidden>Open release page</button>
@@ -1520,6 +1521,7 @@
       case 'jarvis-test': testVoice(); break;
       case 'check-updates': checkUpdates(); break;
       case 'updater-install': window.PDLUpdater?.startInstall?.(); break;
+      case 'updater-install-now': window.PDLUpdater?.verifyAndInstall?.(); break;
       case 'updater-permission': window.PDLUpdater?.openUnknownSourcesSettings?.(); break;
       case 'updater-restart': window.PDLUpdater?.relaunchApp?.(); break;
       case 'updater-open-release': openUrl(window.PDLUpdater?.machine?.state?.().releasePageUrl || window.PDLUpdater?.FALLBACK_RELEASE_URL || 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/apk-latest'); break;
@@ -2019,10 +2021,12 @@
     const s = state || window.PDLUpdater?.machine?.state?.();
     if (!s) return;
     const show = (id, cond) => { const node = $(id); if (node) node.hidden = !cond; };
+    const hasPendingVerified = s.pendingVerifiedApk === true || s.status === 'ready_to_install' || s.status === 'installing';
     show('#updaterInstallBtn', s.status === 'available');
+    show('#updaterInstallNowBtn', hasPendingVerified && s.status !== 'installed' && s.status !== 'key_mismatch');
     show('#updaterPermissionBtn', s.status === 'needs_permission');
     show('#updaterRestartBtn', s.status === 'installed');
-    show('#updaterReleaseBtn', ['available', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error'].includes(s.status));
+    show('#updaterReleaseBtn', ['available', 'ready_to_install', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error'].includes(s.status));
     if (probe) {
       const latest = s.latestVersion ? `Latest version: ${s.latestVersion}. ` : '';
       const percent = s.status === 'downloading' || s.status === 'verifying' || s.status === 'installing'
@@ -2353,6 +2357,7 @@
     }
 
     if (id === 'about') {
+      window.PDLUpdater?.resetStaleState?.();
       if (window.PDLUpdater?.subscribe && !updaterUnsub) {
         updaterUnsub = window.PDLUpdater.subscribe(syncUpdaterUi);
       }

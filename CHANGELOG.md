@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.5.9] — 2026-12-24
+
+### Fixed
+- **In-app APK self-update on Android 13+**: register the dynamic `PackageInstaller` result receiver with `Context.RECEIVER_EXPORTED` (API >= 33 guard) and log every install callback status/message.
+- **Install dialog handoff**: handle `STATUS_PENDING_USER_ACTION` on the UI thread with `FLAG_ACTIVITY_NEW_TASK`, and emit a clear error when `EXTRA_INTENT` is missing or launch fails.
+- **"Files still open"**: close the `PackageInstaller.Session` write stream (`openWrite`/`fsync`) before `session.commit()`; the previous try-with-resources kept the stream open during commit. HTTP streams/connections are closed before `ready_to_install` is emitted.
+- **Stale download state**: reset the `DownloadTracker` (aborting in-flight HEAD checks) and clear download-job flags before `ready_to_install`; reset stale state when opening Updates.
+- **Install fallback**: added a manual **Install now** button for pending verified APKs and a 20-second installer-callback timeout that surfaces an error plus the **Open release page** fallback.
+
+### Tests
+- Added coverage for the exported receiver guard, `STATUS_PENDING_USER_ACTION` handling, write-stream-before-commit ordering, manual install retry, install-timeout fallback, and `DownloadTracker.reset()` aborting in-flight requests.
+- Bumped version strings to 1.5.9 across `package.json`, `android/app/build.gradle`, `AppUpdater.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/updater.js`, `web/index.html` and test expectations.
+
 ## [1.5.7] — 2026-12-23
 
 ### Added

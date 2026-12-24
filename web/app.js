@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.5.8';
+  const APP_VERSION = '1.5.9';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
@@ -144,6 +144,8 @@
       if (sizeEl) sizeEl.textContent = 'Download tracker not available';
       return;
     }
+
+    if (typeof downloadTracker.reset === 'function') downloadTracker.reset();
 
     // For the APK self-update, check the latest release's APK URL via HEAD
     // We'll fetch the releases API first to get the APK download URL,
@@ -1037,6 +1039,7 @@
     });
     window.__downloadTrackerInstance = downloadTracker;
     window.PDLUpdater?.setDownloadTracker?.(downloadTracker);
+    window.PDLUpdater?.resetStaleState?.();
     fetchBuild();
     window.PDLGmail?.maybeAutoConnectOnBoot?.();
 

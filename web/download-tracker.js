@@ -96,20 +96,25 @@ class DownloadTracker {
     this.smoothedSpeed = 0;       // rolling average (bytes/s)
     this.speedWindow = [];        // last few samples (last 3-5s)
     this.speedWindowSize = 5;     // number of samples to keep
+    this._sizeAbort = null;       // active HEAD size-check request
   }
 
   /** Query total size via HEAD request before download */
   async checkSize(url) {
+    if (this._sizeAbort) {
+      try { this._sizeAbort.abort(); } catch { /* ignore */ }
+      this._sizeAbort = null;
+    }
+    const abort = new AbortController();
+    this._sizeAbort = abort;
     this.setState('checking_size');
+    const timeoutId = setTimeout(() => abort.abort(), 15000);
     try {
-      const abort = new AbortController();
-      // Try with timeout
-      const timeoutId = setTimeout(() => abort.abort(), 15000);
       const res = await fetch(url, { method: 'HEAD', signal: abort.signal });
+      if (this._sizeAbort !== abort || abort.signal.aborted) return;
       clearTimeout(timeoutId);
 
       if (!res.ok) {
-        // HEAD not supported or error; try GET with Range
         this.totalBytes = null;
         this.setState('ready');
         this.onProgress({ percent: null, received: 0, total: null, speed: 0, eta: null, bytes: null });
@@ -136,10 +141,14 @@ class DownloadTracker {
       this.setState('ready');
       this.onProgress({ percent: this.totalBytes ? 0 : null, received: 0, total: this.totalBytes, speed: 0, eta: null, bytes: null });
     } catch (err) {
+      if (this._sizeAbort !== abort || abort.signal.aborted) return;
       // Network error or HEAD not supported
       this.totalBytes = null;
       this.setState('ready');
       this.onProgress({ percent: null, received: 0, total: null, speed: 0, eta: null, bytes: null });
+    } finally {
+      clearTimeout(timeoutId);
+      if (this._sizeAbort === abort) this._sizeAbort = null;
     }
   }
 
@@ -221,8 +230,30 @@ class DownloadTracker {
     // and the caller manages when it's called.
   }
 
+  /** Abort any in-flight HEAD request and clear stale progress state. */
+  reset() {
+    if (this._sizeAbort) {
+      try { this._sizeAbort.abort(); } catch { /* ignore */ }
+      this._sizeAbort = null;
+    }
+    this.state = 'idle';
+    this.totalBytes = null;
+    this.receivedBytes = 0;
+    this.startTime = 0;
+    this.lastSampleTime = 0;
+    this.lastSampleBytes = 0;
+    this.smoothedSpeed = 0;
+    this.speedWindow = [];
+    this.onProgress({ percent: null, received: 0, total: null, speed: 0, eta: null, bytes: null });
+    this.onStateChange('idle', {});
+  }
+
   /** Cancel the download, clean partial files, error out. */
   cancel() {
+    if (this._sizeAbort) {
+      try { this._sizeAbort.abort(); } catch { /* ignore */ }
+      this._sizeAbort = null;
+    }
     this.state = 'cancelled';
     this.totalBytes = null;
     this.receivedBytes = 0;

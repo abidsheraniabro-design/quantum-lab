@@ -6,9 +6,10 @@ import vm from 'node:vm';
 
 const root = path.resolve(import.meta.dirname, '..');
 
-function loadUpdater(fetchMock) {
+function loadUpdater(fetchMock, options = {}) {
   const listeners = new Map();
-  const context = { console, setTimeout, clearTimeout };
+  const timers = options.timers || { setTimeout, clearTimeout };
+  const context = { console, setTimeout: timers.setTimeout, clearTimeout: timers.clearTimeout };
   if (fetchMock) context.fetch = fetchMock;
   context.window = context;
   context.window.addEventListener = (type, fn) => {
@@ -285,7 +286,7 @@ test('static updater wiring: index.html, service worker, MainActivity, AppUpdate
   const html = text('web/index.html');
   assert.match(html, /<script src="\.\/updater\.js"><\/script>/);
   const sw = text('web/sw.js');
-  assert.match(sw, /const CACHE = 'ql-shell-v1\.5\.8'/);
+  assert.match(sw, /const CACHE = 'ql-shell-v1\.5\.9'/);
   assert.match(sw, /\.\/updater\.js/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   for (const method of ['updaterCheck', 'updaterDownload', 'updaterVerifyAndInstall']) {
@@ -309,5 +310,151 @@ test('static updater wiring: index.html, service worker, MainActivity, AppUpdate
   assert.match(workflow, /sha256sum \*\.apk > SHA256SUMS\.txt/);
   const settings = text('web/settings.js');
   assert.match(settings, /id="updaterInstallBtn"/);
+  assert.match(settings, /id="updaterInstallNowBtn"/);
+  assert.match(settings, /data-set-action="updater-install-now"/);
+  assert.match(settings, /case 'updater-install-now': window\.PDLUpdater\?\.verifyAndInstall\?\.\(\); break;/);
   assert.match(settings, /data-set-action="updater-permission"/);
+});
+
+function createFakeTimers() {
+  const scheduled = new Map();
+  let nextId = 1;
+  return {
+    setTimeout(fn, delay) {
+      const id = nextId++;
+      scheduled.set(id, { fn, delay });
+      return id;
+    },
+    clearTimeout(id) { scheduled.delete(id); },
+    pending() { return [...scheduled.values()]; },
+    runNext() {
+      const first = scheduled.entries().next().value;
+      if (!first) return null;
+      const [id, timer] = first;
+      scheduled.delete(id);
+      timer.fn();
+      return timer.delay;
+    }
+  };
+}
+
+test('Android 13+ install receiver is exported and launches STATUS_PENDING_USER_ACTION on UI thread', () => {
+  const appUpdater = text('android/app/src/main/java/com/pocketdevlab/app/AppUpdater.java');
+  assert.match(appUpdater, /Context\.RECEIVER_EXPORTED/);
+  assert.doesNotMatch(appUpdater, /Context\.RECEIVER_NOT_EXPORTED/);
+  assert.match(appUpdater, /Build\.VERSION\.SDK_INT >= 33[\s\S]{0,600}Context\.RECEIVER_EXPORTED/);
+  assert.match(appUpdater, /PackageInstaller\.STATUS_PENDING_USER_ACTION/);
+  assert.match(appUpdater, /Intent\.EXTRA_INTENT, Intent\.class/);
+  assert.match(appUpdater, /FLAG_ACTIVITY_NEW_TASK/);
+  assert.match(appUpdater, /activity\.runOnUiThread\(\(\) -> \{/);
+  assert.match(appUpdater, /Log\.i\(TAG, "PackageInstaller callback status=" \+ status \+ " message=" \+ message\)/);
+  assert.match(appUpdater, /STATUS_PENDING_USER_ACTION without EXTRA_INTENT/);
+  assert.match(appUpdater, /Android did not provide the install confirmation dialog/);
+  assert.match(appUpdater, /INSTALL_CALLBACK_TIMEOUT_MS = 20_000L/);
+  assert.match(appUpdater, /No Android install dialog appeared within 20 seconds/);
+});
+
+test('PackageInstaller write stream is closed before session.commit (no "Files still open")', () => {
+  const appUpdater = text('android/app/src/main/java/com/pocketdevlab/app/AppUpdater.java');
+  assert.match(appUpdater, /session\.fsync\(out\);\s*}\s*Intent callbackIntent[\s\S]*?session\.commit\(pi\.getIntentSender\(\)\)/);
+  assert.match(appUpdater, /session\.abandon\(\)/);
+  assert.match(appUpdater, /payload\.put\("pendingVerified", hasPendingVerifiedApk\(\)\)/);
+});
+
+test('ready_to_install resets stale download-job state and pending APK enables manual install', () => {
+  const { updater, listeners, window } = loadUpdater();
+  const verifyCalls = [];
+  window.PDLNative = {
+    updaterCheck: () => JSON.stringify({ canRequestPackageInstalls: true }),
+    updaterDownload: () => true,
+    updaterVerifyAndInstall: (url) => { verifyCalls.push(url); return true; }
+  };
+  let resets = 0;
+  const tracker = {
+    totalBytes: 999,
+    receivedBytes: 500,
+    reset() { resets += 1; this.totalBytes = null; this.receivedBytes = 0; }
+  };
+  updater.setDownloadTracker(tracker);
+  updater.machine.transition('downloading', { downloadJobActive: true, percent: 42 });
+  const listener = listeners.get('ql:updater-event');
+  listener({ detail: {
+    state: 'ready_to_install',
+    message: 'Verified',
+    percent: 96,
+    pendingVerified: true,
+    releasePageUrl: 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.6.0'
+  } });
+  const state = updater.machine.state();
+  assert.equal(resets, 1);
+  assert.equal(state.downloadJobActive, false);
+  assert.equal(state.pendingVerifiedApk, true);
+  assert.equal(state.status, 'ready_to_install');
+  assert.equal(verifyCalls.length, 1, 'auto handoff still calls native verifyAndInstall');
+});
+
+test('install callback timeout surfaces error + release page fallback and manual Install now retries', () => {
+  const timers = createFakeTimers();
+  const { updater, listeners, window } = loadUpdater(undefined, { timers });
+  const verifyCalls = [];
+  window.PDLNative = {
+    updaterCheck: () => JSON.stringify({ canRequestPackageInstalls: true }),
+    updaterDownload: () => true,
+    updaterVerifyAndInstall: (url) => { verifyCalls.push(url); return true; }
+  };
+  const releasePageUrl = 'https://github.com/abidsheraniabro-design/quantum-lab/releases/tag/v1.6.0';
+  const listener = listeners.get('ql:updater-event');
+  listener({ detail: { state: 'ready_to_install', message: 'Ready', percent: 96, pendingVerified: true, releasePageUrl } });
+  assert.equal(verifyCalls.length, 1);
+  listener({ detail: { state: 'installing', message: 'Starting package installer…', percent: 98, pendingVerified: true, releasePageUrl } });
+  assert.equal(timers.pending().length, 1);
+  assert.equal(timers.pending()[0].delay, 20000);
+  timers.runNext();
+  const timedOut = updater.machine.state();
+  assert.equal(timedOut.status, 'error');
+  assert.match(timedOut.message, /within 20 seconds/);
+  assert.match(timedOut.message, /Open release page|open the release page/);
+  assert.equal(timedOut.releasePageUrl, releasePageUrl);
+  assert.equal(timedOut.pendingVerifiedApk, true);
+
+  const retried = updater.verifyAndInstall();
+  assert.equal(retried, true);
+  assert.equal(verifyCalls.length, 2);
+  assert.equal(updater.machine.state().status, 'installing');
+  assert.equal(timers.pending().length, 1);
+
+  listener({ detail: { state: 'installing', message: 'Android install dialog opened.', percent: 99, awaitingUser: true, pendingVerified: true, releasePageUrl } });
+  assert.equal(timers.pending().length, 0, 'user-action dialog cancels callback timeout');
+});
+
+test('DownloadTracker.reset aborts an in-flight HEAD check and clears stale flags', async () => {
+  const code = text('web/download-tracker.js');
+  let aborted = false;
+  const context = {
+    console,
+    setTimeout,
+    clearTimeout,
+    crypto: { randomUUID: () => 'test-id' },
+    AbortController,
+    fetch: (url, options) => new Promise((resolve, reject) => {
+      options.signal.addEventListener('abort', () => {
+        aborted = true;
+        reject(new Error('aborted'));
+      });
+    })
+  };
+  context.window = context;
+  vm.createContext(context);
+  vm.runInContext(code, context, { filename: 'download-tracker.js' });
+  const tracker = new context.PDLDownloadTracker.DownloadTracker({});
+  tracker.totalBytes = 999;
+  tracker.receivedBytes = 123;
+  const pending = tracker.checkSize('https://example.com/quantum-lab-release.apk');
+  assert.equal(tracker.state, 'checking_size');
+  tracker.reset();
+  await pending;
+  assert.equal(aborted, true);
+  assert.equal(tracker.state, 'idle');
+  assert.equal(tracker.totalBytes, null);
+  assert.equal(tracker.receivedBytes, 0);
 });
