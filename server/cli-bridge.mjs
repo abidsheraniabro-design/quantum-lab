@@ -323,6 +323,7 @@ export class CliBridge {
     cliId,
     prompt,
     model = '',
+    cwd = '',
     timeoutMs = 180000,
     signal = null,
     onEvent = null,
@@ -379,6 +380,7 @@ export class CliBridge {
       adapter,
       prompt: promptText,
       model: safeModel,
+      cwd: cwd || this.workspaceRoot,
       timeoutMs,
       signal,
       onEvent
@@ -675,16 +677,16 @@ export class CliBridge {
     req.rejectRequest(err);
   }
 
-  sendPerPrompt({ cliId, info, adapter, prompt, model, timeoutMs, signal, onEvent }) {
+  sendPerPrompt({ cliId, info, adapter, prompt, model, cwd, timeoutMs, signal, onEvent }) {
     let spec;
     try {
-      spec = buildSpawnSpec(cliId, { binPath: info.path, model, prompt });
+      spec = buildSpawnSpec(cliId, { binPath: info.path, model, prompt, cwd: cwd || this.workspaceRoot });
     } catch (err) {
       return Promise.reject(err);
     }
 
     const child = spawnNoShell(spec.bin, spec.args, {
-      cwd: this.workspaceRoot,
+      cwd: cwd || this.workspaceRoot,
       env: this.childEnv(),
       stdio: ['pipe', 'pipe', 'pipe']
     });

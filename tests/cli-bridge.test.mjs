@@ -258,3 +258,76 @@ test('detectSignedIn checks adapter auth files relative to HOME', () => {
     fs.rmSync(tmpHome, { recursive: true, force: true });
   }
 });
+
+test('codex per-prompt spawn passes prompt as arg, closes stdin, sets cwd and --skip-git-repo-check', async () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), 'ql-codex-spawn-'));
+  const report = path.join(tmpDir, 'report.json');
+  const fakeCodex = makeFakeCliScript(tmpDir, 'fake-codex.mjs', `
+    import fs from 'node:fs';
+    if (process.argv.includes('--version')) { console.log('codex 0.0.0-fake'); process.exit(0); }
+    const args = process.argv.slice(2);
+    const reportPath = ${JSON.stringify(report)};
+    let stdinClosed = false;
+    let stdinData = '';
+    process.stdin.setEncoding('utf8');
+    process.stdin.on('data', (c) => { stdinData += c; });
+    process.stdin.on('end', () => {
+      stdinClosed = true;
+      fs.writeFileSync(reportPath, JSON.stringify({ args, cwd: process.cwd(), stdinClosed, stdinData }));
+      process.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'ok' } }) + '\\n');
+      process.exit(0);
+    });
+    setTimeout(() => {
+      if (!stdinClosed) {
+        try { fs.writeFileSync(reportPath, JSON.stringify({ args, cwd: process.cwd(), stdinClosed: false, stdinData })); } catch {}
+        console.error('stdin was not closed');
+        process.exit(2);
+      }
+    }, 800);
+  `);
+
+  const bridge = new CliBridge({ workspaceRoot: tmpDir });
+  try {
+    const info = await bridge.discover('codex-cli', { overridePath: fakeCodex });
+    bridge.confirmBinary('codex-cli', info.path, info.version);
+    const res = await bridge.sendPrompt({
+      cliId: 'codex-cli',
+      prompt: 'hello world',
+      model: 'gpt-5',
+      timeoutMs: 5000
+    });
+    assert.equal(res.text, 'ok');
+    const payload = JSON.parse(fs.readFileSync(report, 'utf8'));
+    assert.equal(payload.stdinClosed, true, 'stdin must be closed so codex does not wait for additional input');
+    assert.equal(payload.cwd, fs.realpathSync(tmpDir));
+    assert.deepEqual(payload.args, [
+      'exec', '--json', '--skip-git-repo-check',
+      '-C', fs.realpathSync(tmpDir),
+      '-m', 'gpt-5',
+      'hello world'
+    ]);
+    assert.equal(payload.stdinData, '');
+  } finally {
+    await bridge.shutdown();
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test('buildSpawnSpec codex uses arg prompt, skip-git-repo-check, and -C cwd', async () => {
+  const { buildSpawnSpec } = await import('../server/cli-adapter.mjs');
+  const spec = buildSpawnSpec('codex-cli', {
+    binPath: '/usr/bin/codex',
+    model: 'gpt-5',
+    prompt: 'line1\nline2',
+    cwd: '/workspace/project'
+  });
+  assert.equal(spec.bin, '/usr/bin/codex');
+  assert.equal(spec.stdinText, null);
+  assert.equal(spec.longLived, false);
+  assert.deepEqual(spec.args, [
+    'exec', '--json', '--skip-git-repo-check',
+    '-C', '/workspace/project',
+    '-m', 'gpt-5',
+    'line1\nline2'
+  ]);
+});

@@ -21,10 +21,13 @@
  *              --verbose are all documented. Multi-turn process lifetime is
  *              not runtime-verified here.
  *   codex    : verified against CLI --help (codex-cli 0.170.0)
- *              `codex exec --json` and `-m/--model` are documented. `codex
- *              --help` lists experimental app-server/exec-server commands, but
- *              no documented stdio JSON bridge is implemented here; codex exec
- *              is per-prompt only.
+ *              `codex exec --json`, `-m/--model`, `--skip-git-repo-check`,
+ *              and `-C <DIR>` are documented. Prompt is passed as a positional
+ *              arg and stdin is closed by the bridge (prevents "Reading
+ *              additional input from stdin" stall). `codex --help` lists
+ *              experimental app-server/exec-server commands, but no documented
+ *              stdio JSON bridge is implemented here; codex exec is per-prompt
+ *              only.
  *   opencode : verified against CLI --help (opencode 2.5.1)
  *              `opencode run --format json` and `-m/--model` are documented.
  *              Server/standalone/ACP modes exist, but no stdio JSON bridge is
@@ -65,9 +68,9 @@ const ADAPTER_DEFINITIONS = {
     protocol: 'codex-json',
     verified: 'verified against CLI --help',
     verifiedVersion: 'codex-cli 0.170.0',
-    flags: ['exec', '--json', '-m', '<model>', '-'],
+    flags: ['exec', '--json', '--skip-git-repo-check', '-C', '<cwd>', '-m', '<model>', '<prompt>'],
     authFiles: ['.codex/auth.json'],
-    notes: 'codex exec --json verified per-prompt. codex --help lists experimental app-server/exec-server, but no standard long-lived stdio JSON bridge is verified; per-prompt is the only supported option here.'
+    notes: 'codex exec --json verified per-prompt. --skip-git-repo-check and -C <DIR> verified (codex exec --help). Prompt passed as positional arg; stdin is piped and closed by bridge to avoid "Reading additional input from stdin" stall. No long-lived stdio JSON bridge verified; per-prompt only.'
   },
   opencode: {
     kind: 'opencode',
@@ -136,11 +139,21 @@ export function assertSafePromptText(promptText) {
   return text;
 }
 
+function sanitizeCwd(cwd) {
+  if (cwd == null || cwd === '') return '';
+  const value = String(cwd);
+  if (value.includes('\0') || value.includes('\n') || value.includes('\r')) {
+    throw new Error('cwd contains control characters');
+  }
+  if (value.length > 4096) throw new Error('cwd is too long');
+  return value;
+}
+
 /**
  * Builds a safe spawn specification for a real CLI invocation.
  * The returned args array is always passed to spawn with shell:false.
  */
-export function buildSpawnSpec(cliId, { binPath, model = '', prompt = '' } = {}) {
+export function buildSpawnSpec(cliId, { binPath, model = '', prompt = '', cwd = '' } = {}) {
   const adapter = getAdapter(cliId);
   if (!binPath || typeof binPath !== 'string') throw new Error('binPath is required');
   const safeModel = assertSafeModelId(model);
@@ -160,16 +173,22 @@ export function buildSpawnSpec(cliId, { binPath, model = '', prompt = '' } = {})
   }
 
   if (adapter.kind === 'codex') {
-    const args = ['exec', '--json'];
+    const args = ['exec', '--json', '--skip-git-repo-check'];
+    const safeCwd = sanitizeCwd(cwd);
+    if (safeCwd) args.push('-C', safeCwd);
     if (safeModel) args.push('-m', safeModel);
-    args.push('-');
+    // Pass prompt as positional arg (codex exec --help: "Initial instructions for the agent.
+    // If not provided as an argument (or if `-` is used), instructions are read from stdin").
+    // stdin is still piped by the bridge and must be closed after spawn so codex does not wait
+    // for "additional input from stdin" before starting the turn.
+    args.push(promptText);
     return {
       bin: binPath,
       args,
-      stdinText: promptText,
+      stdinText: null,
       longLived: false,
       protocol: 'codex-json',
-      allowNewlinesInArgs: false
+      allowNewlinesInArgs: true
     };
   }
 

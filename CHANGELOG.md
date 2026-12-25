@@ -1,5 +1,13 @@
 # Changelog
 
+## [1.7.1] — 2026-12-25
+
+### Fixed
+- **Codex CLI bridge invocation** (`server/cli-adapter.mjs`, `server/cli-bridge.mjs`): pass prompt as positional arg to `codex exec` (not `-` stdin) and always close piped stdin so Codex does not stall with "Reading additional input from stdin. Close stdin to start the turn." Pass `--skip-git-repo-check` (verified: "Allow running Codex outside a Git repository") and `-C <workspace>` (verified: "Tell the agent to use the specified directory as its working root") so Codex runs in the active workspace instead of failing with "Not inside a trusted directory...". Flags verified against `codex exec --help` (codex-cli 0.170.0). Other adapters checked: opencode/gemini already pass arg prompts and bridge closes stdin; claude long-lived stream-json keeps stdin open by design; agy/dsh intentionally not wrapped.
+
+### Tests
+- `tests/cli-bridge.test.mjs`: added codex per-prompt spawn test (asserts stdin closed, cwd passed, args include `exec --json --skip-git-repo-check -C <cwd> -m <model> <prompt>`) and buildSpawnSpec codex arg/flag test.
+
 ## [1.7.0] — 2026-12-25
 
 ### Added (provider full-control)

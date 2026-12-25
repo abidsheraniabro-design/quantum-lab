@@ -1,5 +1,12 @@
 # Release notes
 
+## [1.7.1] — 2026-12-25
+
+Codex CLI bridge fix (verified against `codex exec --help`, codex-cli 0.170.0):
+- Prompt passed as positional arg to `codex exec` (not `-` stdin); piped stdin is closed by the bridge so Codex does not stall on "Reading additional input from stdin. Close stdin to start the turn."
+- Adds `--skip-git-repo-check` and `-C <workspace>` so Codex runs in the active project workspace and does not fail with "Not inside a trusted directory and --skip-git-repo-check was not specified."
+- Other adapters checked: opencode/gemini per-prompt already close stdin and pass prompt args; claude long-lived stream-json intentionally keeps stdin open; agy/dsh not wrapped.
+
 ## [1.7.0] — 2026-12-25
 
 Quantum Lab v1.7.0 ships provider full-control foundations (rebuild includes Android wake-lock hardening: 2h PARTIAL_WAKE_LOCK timeout + isHeld() guard): project-confined file/shell agent tools wired into the provider tool loop (alongside browser tools), with permission presets and dangerous-command/path-confinement safety gates.

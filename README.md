@@ -2,9 +2,14 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.7.0)
+## Current status (v1.7.1)
 
-> v1.7.0 is the current release target on `main`: provider full-control wiring (project-confined file/shell agent tools merged into the provider tool loop) plus permission presets and path/shell safety hardening. v1.6.3 kept the clean AntiGem-style AI Chat UI, 5 original circular agent SVG icons, drawer-bottom Accounts trigger, and mobile keyboard-open dock hiding. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.7.1 is the current release target on `main`: fixes Codex CLI per-prompt invocation (prompt passed as positional arg, `--skip-git-repo-check`, explicit `-C <workspace>` cwd, stdin closed after spawn) so Codex does not stall on stdin/trusted-directory checks. v1.7.0 shipped provider full-control wiring (project-confined file/shell agent tools merged into the provider tool loop) plus permission presets and path/shell safety hardening. v1.6.3 kept the clean AntiGem-style AI Chat UI, 5 original circular agent SVG icons, drawer-bottom Accounts trigger, and mobile keyboard-open dock hiding. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### CLI bridge fix (v1.7.1)
+
+- **Codex exec invocation fixed (verified)** — `server/cli-adapter.mjs` builds codex as `codex exec --json --skip-git-repo-check -C <cwd> [-m <model>] <prompt>` (flags verified against `codex exec --help`, codex-cli 0.170.0: `--skip-git-repo-check` = "Allow running Codex outside a Git repository", `-C <DIR>` = working root). Prompt is passed as a positional arg (not `-` stdin) to avoid the "Reading additional input from stdin. Close stdin to start the turn." stall; the bridge still pipes and closes stdin. `server/cli-bridge.mjs` passes workspace cwd through to the adapter and spawn.
+- **Other adapters checked** — `opencode`/`gemini` per-prompt already pass prompt as arg and the bridge closes stdin; `claude` uses the long-lived stream-json session (stdin intentionally kept open). No agy/dsh adapter (intentional).
 
 ### Provider full-control (v1.7.0)
 
