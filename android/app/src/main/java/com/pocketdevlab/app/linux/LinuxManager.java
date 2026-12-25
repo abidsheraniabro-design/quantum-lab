@@ -783,6 +783,29 @@ public final class LinuxManager {
         }
     }
 
+    /** Writes text to a running streaming process stdin (interactive auth flows). */
+    public boolean writeStreamStdin(String requestId, String text) {
+        if (requestId == null || requestId.isEmpty() || text == null) return false;
+        Process p = activeStreams.get(requestId);
+        if (p == null) return false;
+        try {
+            OutputStream os = p.getOutputStream();
+            os.write(text.getBytes(StandardCharsets.UTF_8));
+            os.flush();
+            return true;
+        } catch (Exception e) {
+            return false;
+        }
+    }
+
+    /** Closes stdin for a running streaming process (signals EOF). */
+    public void closeStreamStdin(String requestId) {
+        if (requestId == null || requestId.isEmpty()) return;
+        Process p = activeStreams.get(requestId);
+        if (p == null) return;
+        try { p.getOutputStream().close(); } catch (Exception ignored) { }
+    }
+
     /**
      * One-way sync of the active editor project into files/linux/workspace/<id>.
      * The guest sees it at /workspace. Build outputs and node_modules are kept.

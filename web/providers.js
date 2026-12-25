@@ -1745,9 +1745,61 @@
     try { return JSON.parse(value); } catch { return null; }
   }
 
+  function detectProviderFromKey(rawKey = '') {
+    const key = String(rawKey || '').trim();
+    if (!key) return null;
+    if (key.startsWith('AIza')) return 'gemini';
+    if (key.startsWith('sk-ant-')) return 'claude';
+    if (key.startsWith('sk-or-')) return 'openrouter';
+    if (key.startsWith('gsk_')) return 'groq';
+    if (key.startsWith('pplx-')) return 'perplexity';
+    if (key.startsWith('hf_')) return 'huggingface';
+    if (key.startsWith('r8_')) return 'replicate';
+    if (key.startsWith('fw_')) return 'fireworks';
+    // sk- is ambiguous (OpenAI, DeepSeek, others); prefer openai only when no other signal.
+    if (key.startsWith('sk-')) return 'openai';
+    return null;
+  }
+
+  async function autoValidateKey(providerId, apiKey, { baseUrl = '' } = {}) {
+    const id = String(providerId || '').trim();
+    const key = String(apiKey || '').trim();
+    if (!id || !key) return { ok: false, error: 'Missing provider or key', models: [] };
+    const meta = getProviderMeta(id);
+    if (!meta) return { ok: false, error: 'Unknown provider', models: [] };
+    // Store temporarily for validation/fetch using existing secure vault path.
+    const prev = getApiKey(id);
+    try {
+      await setApiKey(id, key);
+      if (baseUrl && (id === 'custom-openai' || id === 'local-openai')) saveConfig(id, { baseUrl });
+      const models = await listModels(id, { force: true });
+      if (Array.isArray(models) && models.length > 0) {
+        const current = getChatModel();
+        if (!current?.providerId || current.providerId === id) {
+          saveChatModel(id, models[0].id);
+        }
+        saveConfig(id, { connected: true, lastError: '', lastTestedAt: Date.now() });
+        return { ok: true, models, count: models.length };
+      }
+      // Some providers may not return models but key can still be valid.
+      const tested = await testConnection(id);
+      if (tested.ok) return { ok: true, models: [], count: 0 };
+      return { ok: false, error: tested.error || 'Validation failed', models: [] };
+    } catch (err) {
+      // Restore previous key on failure.
+      try {
+        if (prev) await setApiKey(id, prev);
+        else await setApiKey(id, '');
+      } catch { /* ignore */ }
+      return { ok: false, error: err?.message || 'Validation failed', models: [] };
+    }
+  }
+
   window.PDLProviders = {
     PROVIDERS,
     DEFAULT_FALLBACK_ORDER,
+    detectProviderFromKey,
+    autoValidateKey,
     getFailoverOrder,
     getProviderMeta,
     getProviderState,

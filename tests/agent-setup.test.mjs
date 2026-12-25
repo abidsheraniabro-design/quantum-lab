@@ -145,7 +145,10 @@ test('CLI install/sign-in setup flows stay wired', () => {
   assert.match(harnesses, /getHarnessStates/);
   assert.match(harnesses, /runtime\.activeAuthId = meta\.id/);
   assert.match(harnesses, /meta\.installUrl/);
-  assert.match(harnesses, /curl', '-fsSL', '-o', scriptPath, meta\.installUrl/);
+  assert.match(harnesses, /curl', '-fL#', '-o', scriptPath, meta\.installUrl/);
+  assert.match(harnesses, /keepStdinOpen: true/);
+  assert.match(harnesses, /writeStdin/);
+  assert.match(harnesses, /Paste authorization code or full callback URL/);
   assert.match(harnesses, /isRawSpawnError/);
 
   const settings2 = text('web/settings.js');

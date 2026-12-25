@@ -851,6 +851,16 @@ public class MainActivity extends Activity {
         }
 
         @JavascriptInterface
+        public boolean linuxRunStreamWrite(String requestId, String text) {
+            return linuxManager != null && linuxManager.writeStreamStdin(requestId, text);
+        }
+
+        @JavascriptInterface
+        public void linuxRunStreamCloseStdin(String requestId) {
+            if (linuxManager != null) linuxManager.closeStreamStdin(requestId);
+        }
+
+        @JavascriptInterface
         public String linuxEnvStatus() {
             return linuxManager == null ? "{\"available\":false}" : linuxManager.getDevEnvironmentStatus();
         }

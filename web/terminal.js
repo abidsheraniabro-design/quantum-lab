@@ -791,7 +791,7 @@
     return clean;
   }
 
-  function runNativeStreamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+  function runNativeStreamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null, keepStdinOpen = false } = {}) {
     let cleanArgs;
     let cleanEnv;
     try {
@@ -823,7 +823,7 @@
           cleanArgs[0],
           JSON.stringify(cleanArgs.slice(1)),
           JSON.stringify(cleanEnv),
-          stdinText == null ? '' : String(stdinText),
+          keepStdinOpen ? null : (stdinText == null ? '' : String(stdinText)),
           reqId
         );
       } catch (error) {
@@ -836,6 +836,22 @@
     promise.cancel = () => {
       if (!reqId) return;
       try { nativeClient()?.linuxCancelCommand?.(reqId); } catch { /* ignore */ }
+    };
+    promise.writeStdin = (text) => {
+      if (!reqId) return Promise.reject(new Error('No active request'));
+      const client = nativeClient();
+      if (!client || typeof client.linuxRunStreamWrite !== 'function') {
+        return Promise.reject(new Error('Interactive stdin is not available in this APK build'));
+      }
+      try {
+        return Promise.resolve(client.linuxRunStreamWrite(reqId, String(text ?? '')));
+      } catch (e) {
+        return Promise.reject(e);
+      }
+    };
+    promise.closeStdin = () => {
+      if (!reqId) return;
+      try { nativeClient()?.linuxRunStreamCloseStdin?.(reqId); } catch { /* ignore */ }
     };
     return promise;
   }

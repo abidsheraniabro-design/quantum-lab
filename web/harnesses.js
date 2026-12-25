@@ -140,7 +140,7 @@
     return argv.map((arg, i) => assertSafeArg(String(arg), `argv[${i}]`, { maxLength: 512 * 1024, ...opts }));
   }
 
-  function streamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null } = {}) {
+  function streamArgv(argv, { onChunk = null, timeoutMs = 600000, env = {}, allowNewlines = false, stdinText = null, keepStdinOpen = false } = {}) {
     const safeArgv = validateArgv(argv, { allowNewlines });
     const safeEnv = assertSafeEnv(env);
     const runner = window.PDLTerminal?.runNativeStreamArgv;
@@ -150,7 +150,8 @@
       timeoutMs,
       env: safeEnv,
       allowNewlines,
-      stdinText
+      stdinText,
+      keepStdinOpen
     });
   }
 
@@ -258,6 +259,29 @@
     if (ghMatch) return ghMatch[1];
     const codexMatch = clean.match(/\b([A-Z0-9]{4,5}-[A-Z0-9]{4,5})\b/);
     return codexMatch ? codexMatch[1] : '';
+  }
+
+  function parseProgressChunk(text) {
+    const clean = stripAnsi(String(text || '')).replace(/\r/g, '\n');
+    // curl default meter: "  5  100M    5 5120k    0     0  1024k      0  0:01:40  0:00:05  0:01:35 1024k"
+    const curl = clean.match(/\n?\s*(\d{1,3})\s+(\S+)\s+(\d{1,3})\s+(\S+)\s+\d{1,3}\s+\S+\s+(\S+)\s+\S+\s+(\S+)\s+(\S+)\s+(\S+)\s+(\S+)/);
+    if (curl) {
+      const pct = Number(curl[1]);
+      return {
+        pct: Number.isFinite(pct) ? Math.max(0, Math.min(100, pct)) : null,
+        total: curl[2],
+        received: curl[4],
+        speed: curl[5],
+        eta: curl[8] || ''
+      };
+    }
+    // generic percent
+    const m = clean.match(/(?:^|\s)(\d{1,3}(?:\.\d+)?)%/);
+    if (m) {
+      const pct = Number(m[1]);
+      if (Number.isFinite(pct) && pct >= 0 && pct <= 100) return { pct, total: '', received: '', speed: '', eta: '' };
+    }
+    return null;
   }
 
   // Per-CLI setup state shown in Settings and the AI Logins sheet:
@@ -417,20 +441,23 @@
         <p id="qlAuthStatus">Preparing ${esc(meta.name)}…</p>
       </div>
       <div id="qlAuthBrowserBox" hidden style="margin-top:10px"></div>
+      ${meta.codeLogin ? `
+      <div id="qlAuthCodeBox" style="margin-top:10px">
+        <div class="field" style="margin-top:0">
+          <label for="qlAuthCodeInput">Paste authorization code or full callback URL</label>
+          <input id="qlAuthCodeInput" placeholder="Paste code or callback URL" autocomplete="off" autocapitalize="off" spellcheck="false" />
+        </div>
+        <div class="btn-row" style="margin-top:8px">
+          <button type="button" class="btn primary sm" id="qlAuthCodeBtn">Submit code</button>
+          <button type="button" class="btn ghost sm" id="qlAuthCodePasteBtn">Paste</button>
+        </div>
+        <p class="fine" id="qlAuthCodeHint" style="margin-top:6px">If the browser cannot call back to this device, copy the code/callback URL and paste it here.</p>
+      </div>` : ''}
       <pre id="qlAuthLog" class="term-out" style="min-height:110px;max-height:200px;margin-top:10px"></pre>
       <div class="btn-row" style="margin-top:10px">
         <button type="button" class="btn ghost" id="qlAuthCancelBtn">Cancel</button>
         ${meta.id === 'gemini-cli' ? '<button type="button" class="btn ghost" id="qlAuthAiStudioBtn">Quick AI Studio Key</button>' : ''}
       </div>
-      ${meta.codeLogin ? `
-      <details style="margin-top:10px">
-        <summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Use a code instead</summary>
-        <div class="field" style="margin-top:8px">
-          <label for="qlAuthCodeInput">Paste the code from the browser page</label>
-          <input id="qlAuthCodeInput" placeholder="code#state" autocomplete="off" autocapitalize="off" spellcheck="false" />
-        </div>
-        <button type="button" class="btn ghost sm" id="qlAuthCodeBtn">Submit code</button>
-      </details>` : ''}
       ${gmail.connected ? `<p class="fine">Detected device Gmail: <strong>${esc(gmail.email)}</strong></p>` : ''}
     `);
 
@@ -438,8 +465,11 @@
     const statusEl = $('#qlAuthStatus');
     const barEl = $('#qlAuthProgBar');
     const browserBox = $('#qlAuthBrowserBox');
+    const codeHintEl = $('#qlAuthCodeHint');
     let openedUrl = '';
     let copiedCode = '';
+    let sawAuthPrompt = false;
+    let codeSubmitted = false;
 
     const appendLog = (txt) => {
       if (!logEl) return;
@@ -447,8 +477,26 @@
       logEl.scrollTop = logEl.scrollHeight;
     };
 
+    const setStatus = (msg, pct) => {
+      if (statusEl && msg) statusEl.textContent = msg;
+      if (barEl && typeof pct === 'number') barEl.style.width = `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+    };
+
     const handleChunk = (rawChunk) => {
       appendLog(rawChunk);
+      const clean = stripAnsi(rawChunk);
+      const prog = parseProgressChunk(clean);
+      if (prog && prog.pct != null && !openedUrl && !sawAuthPrompt) {
+        const parts = [`Downloading… ${Math.round(prog.pct)}%`];
+        if (prog.received && prog.total && prog.total !== '0') parts.push(`${prog.received}/${prog.total}`);
+        if (prog.speed && prog.speed !== '0') parts.push(`${prog.speed}/s`);
+        if (prog.eta && prog.eta !== '--:--:--') parts.push(`ETA ${prog.eta}`);
+        setStatus(parts.join(' · '), 40 + (prog.pct * 0.25));
+      }
+      if (/authorization code|callback url|paste the code|sign in/i.test(clean)) {
+        sawAuthPrompt = true;
+        if (codeHintEl) codeHintEl.textContent = 'Waiting for code — paste the authorization code or full callback URL, then press Submit.';
+      }
       const code = extractDeviceCode(rawChunk);
       if (code && code !== copiedCode) {
         copiedCode = code;
@@ -458,19 +506,29 @@
       const url = extractUrl(rawChunk);
       if (url && url !== openedUrl) {
         openedUrl = url;
+        sawAuthPrompt = true;
         if (browserBox) {
           browserBox.hidden = false;
           browserBox.innerHTML = `
             <div class="sheet-note" style="margin-top:0">
               ${copiedCode ? `One-time code copied: <strong>${esc(copiedCode)}</strong><br/>` : ''}
-              Browser opened for authentication. Complete sign-in there and return to Quantum Lab.
+              Browser sign-in URL detected. Open it, complete sign-in, then paste the authorization code/callback URL below.
             </div>
-            <button type="button" class="btn primary full" id="qlReopenAuthUrl" style="margin-top:8px">Open Browser Login Again</button>`;
+            <div style="margin-top:8px;padding:8px;border:1px solid var(--line,#333);border-radius:8px;word-break:break-all;font-size:12px;user-select:text;-webkit-user-select:text">${esc(url)}</div>
+            <div class="btn-row" style="margin-top:8px">
+              <button type="button" class="btn primary" id="qlReopenAuthUrl">Open Browser Login</button>
+              <button type="button" class="btn ghost" id="qlCopyAuthUrl">Copy URL</button>
+            </div>`;
           $('#qlReopenAuthUrl')?.addEventListener('click', () => openExternalUrl(openedUrl));
+          $('#qlCopyAuthUrl')?.addEventListener('click', () => { copyText(openedUrl); toast('Sign-in URL copied'); });
         }
-        if (statusEl) statusEl.textContent = 'Waiting for browser authentication…';
-        if (barEl) barEl.style.width = '75%';
+        setStatus('Waiting for browser authentication / code paste…', 75);
         openExternalUrl(url);
+      } else if (url && browserBox && !$('#qlCopyAuthUrl')) {
+        // URL already seen but UI might need refresh
+      }
+      if (sawAuthPrompt && !openedUrl) {
+        setStatus('Waiting for authorization code…', 70);
       }
     };
 
@@ -504,8 +562,8 @@
       }, 800);
     };
 
-    const runAuthStream = async (argv, { env = {}, timeoutMs = 600000, stdinText = null } = {}) => {
-      const stream = streamArgv(argv, { onChunk: handleChunk, timeoutMs, env, stdinText });
+    const runAuthStream = async (argv, { env = {}, timeoutMs = 600000, stdinText = null, keepStdinOpen = false } = {}) => {
+      const stream = streamArgv(argv, { onChunk: handleChunk, timeoutMs, env, stdinText, keepStdinOpen });
       runtime.activeAuthStream = stream;
       try {
         return await stream;
@@ -514,19 +572,45 @@
       }
     };
 
+    $('#qlAuthCodePasteBtn')?.addEventListener('click', async () => {
+      try {
+        const t = await navigator.clipboard?.readText?.();
+        if (t && $('#qlAuthCodeInput')) $('#qlAuthCodeInput').value = t.trim();
+      } catch {
+        toast('Clipboard read not available — paste manually');
+      }
+    });
+
     $('#qlAuthCodeBtn')?.addEventListener('click', async () => {
       const code = String($('#qlAuthCodeInput')?.value || '').trim();
-      if (!code) { toast('Paste the code from the browser first'); return; }
+      if (!code) { toast('Paste the code or callback URL first'); return; }
+      const active = runtime.activeAuthStream;
+      if (active && typeof active.writeStdin === 'function' && !active._pdlDone) {
+        // Interactive: write code to the running CLI stdin.
+        codeSubmitted = true;
+        setStatus('Verifying code…', 85);
+        try {
+          await active.writeStdin(`${code}\n`);
+          // Some CLIs need EOF after code; close stdin after a short beat is risky,
+          // but we keep it open unless the process exits. Try closeStdin as a nudge.
+          try { active.closeStdin?.(); } catch { /* ignore */ }
+        } catch (err) {
+          appendLog(`\nError sending code: ${err?.message || err}\n`);
+          setStatus('Could not send code to the running sign-in process.', 75);
+        }
+        return;
+      }
+      // Fallback: restart login with code on stdin.
       runtime.activeAuthStream?.cancel?.();
       runtime.activeAuthId = meta.id;
-      if (statusEl) statusEl.textContent = 'Verifying code…';
+      setStatus('Verifying code…', 85);
       try {
         const bin = assertSafeArg(meta.bin, 'binary', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
         const res = await runAuthStream([bin, 'login'], { stdinText: `${code}\n`, timeoutMs: 600000 });
         if (res.code === 0) markReady();
-        else if (statusEl) statusEl.textContent = `Code login exited with ${res.code}. Check the log above.`;
+        else setStatus(`Code login exited with ${res.code}. Check the log above.`, 70);
       } catch (err) {
-        if (statusEl) statusEl.textContent = err?.message || 'Code login failed';
+        setStatus(err?.message || 'Code login failed', 70);
         appendLog(`\nError: ${err?.message || err}\n`);
       } finally {
         if (runtime.activeAuthId === meta.id) runtime.activeAuthId = '';
@@ -561,8 +645,10 @@
         if (!installed) {
           if (meta.installUrl) {
             const scriptPath = '/root/.ql-cli-install.sh';
-            const dl = await runAuthStream(['curl', '-fsSL', '-o', scriptPath, meta.installUrl]);
+            setStatus(`Downloading ${meta.name} installer…`, 45);
+            const dl = await runAuthStream(['curl', '-fL#', '-o', scriptPath, meta.installUrl]);
             if (dl.code !== 0) throw new Error(`${meta.name} installer download failed (exit ${dl.code}).`);
+            setStatus(`Installing ${meta.name}…`, 55);
             const run = await runAuthStream(['bash', scriptPath]);
             if (run.code !== 0) throw new Error(`${meta.name} installation failed (exit ${run.code}).`);
           } else if (meta.pkg) {
@@ -583,19 +669,19 @@
           const settingsScript = 'require("fs").mkdirSync("/root/.gemini",{recursive:true});require("fs").writeFileSync("/root/.gemini/settings.json",JSON.stringify({security:{auth:{selectedType:"oauth-personal"}}}));';
           const writeRes = await runAuthStream(['node', '-e', settingsScript], { timeoutMs: 60000 });
           if (writeRes.code !== 0) throw new Error('Could not write Gemini CLI settings');
-          result = await runAuthStream([bin, '-p', 'Reply with OK only.'], { env: { NO_BROWSER: 'true' } });
+          result = await runAuthStream([bin, '-p', 'Reply with OK only.'], { env: { NO_BROWSER: 'true' }, keepStdinOpen: true });
         } else if (meta.id === 'codex-cli') {
           result = await runFirstSuccess([
-            { argv: [bin, 'login', '--device-auth'] },
-            { argv: [bin, 'login'], env: { NO_BROWSER: 'true' } }
+            { argv: [bin, 'login', '--device-auth'], keepStdinOpen: true },
+            { argv: [bin, 'login'], env: { NO_BROWSER: 'true' }, keepStdinOpen: true }
           ]);
         } else if (meta.id === 'claude-cli') {
           result = await runFirstSuccess([
-            { argv: [bin, 'setup-token'], env: { BROWSER: 'echo', NO_BROWSER: 'true' } },
-            { argv: [bin, 'login'], env: { BROWSER: 'echo' } }
+            { argv: [bin, 'setup-token'], env: { BROWSER: 'echo', NO_BROWSER: 'true' }, keepStdinOpen: true },
+            { argv: [bin, 'login'], env: { BROWSER: 'echo' }, keepStdinOpen: true }
           ]);
         } else if (meta.id === 'agy-cli') {
-          result = await runAuthStream([bin, 'login']);
+          result = await runAuthStream([bin, 'login'], { keepStdinOpen: true });
         } else {
           result = await runAuthStream([bin, '--version']);
         }
@@ -604,8 +690,13 @@
         const readyNow = !!env[meta.authFlag] || result.code === 0;
         if (readyNow) {
           markReady();
+        } else if (codeSubmitted) {
+          setStatus(`Sign-in exited with code ${result.code} after code submission. Check log above.`, 70);
+        } else if (sawAuthPrompt && meta.codeLogin) {
+          setStatus('Browser sign-in needs a code. Paste the authorization code/callback URL above, then press Submit.', 70);
+          appendLog('\n[Quantum Lab] CLI exited before code was received. Paste the code above and press Submit to retry with the code.\n');
         } else {
-          if (statusEl) statusEl.textContent = `Exited with code ${result.code}. Check log above.`;
+          setStatus(`Exited with code ${result.code}. Check log above.`, 70);
         }
       } catch (err) {
         runtime.activeAuthStream = null;

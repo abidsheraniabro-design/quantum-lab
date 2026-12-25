@@ -295,6 +295,7 @@
         <label for="provApiKey">${st.requiresKey ? 'API Key' : 'Token (optional)'}</label>
         <input id="provApiKey" type="password" value="${esc(existingKey)}" placeholder="${esc(st.keyPlaceholder)}" autocomplete="off" />
         <p class="hint">Stored encrypted via ${esc(window.PDLVault.vaultBackendLabel())}. Never injected into AI prompts.</p>
+        <p class="hint" id="provKeyAutoStatus" aria-live="polite"></p>
       </div>
 
       ${st.lastError ? `<div class="sheet-note" style="color:#ff9b9b;border-color:rgba(255,115,115,.3);background:rgba(255,115,115,.08)">Last error: ${esc(st.lastError)}</div>` : ''}
@@ -375,6 +376,62 @@
       toast(`${st.name} disconnected`);
       closeSheet();
     });
+
+    // Auto-validate/fetch on paste or blur (debounced). Never logs keys.
+    const keyInput = $('#provApiKey');
+    const autoStatus = $('#provKeyAutoStatus');
+    let autoTimer = null;
+    let lastAutoKey = '';
+    const setAutoStatus = (msg, ok) => {
+      if (!autoStatus) return;
+      autoStatus.textContent = msg || '';
+      autoStatus.style.color = ok === true ? '#8fd7a6' : (ok === false ? '#ff9b9b' : '');
+    };
+    const runAutoValidate = async (reason) => {
+      const keyVal = keyInput?.value?.trim() || '';
+      if (!keyVal || keyVal === lastAutoKey) return;
+      lastAutoKey = keyVal;
+      const detected = window.PDLProviders.detectProviderFromKey?.(keyVal);
+      let targetProvider = providerId;
+      // Only auto-switch provider when the sheet is a generic/custom context and key clearly belongs elsewhere.
+      if (detected && providerId === 'custom-openai' && detected !== 'custom-openai') {
+        // keep custom-openai; detection is informational
+      }
+      if (providerId !== 'custom-openai' && detected && detected !== providerId) {
+        // Don't silently switch fixed provider; just inform.
+        setAutoStatus(`Key looks like ${detected}. Validating against ${st.name}…`, null);
+      } else {
+        setAutoStatus('Validating key and fetching models…', null);
+      }
+      const baseUrl = $('#provBaseUrl')?.value?.trim() || '';
+      try {
+        const res = await window.PDLProviders.autoValidateKey?.(targetProvider, keyVal, { baseUrl });
+        if (!res) { setAutoStatus('Auto-validation unavailable.', false); return; }
+        if (res.ok) {
+          const count = Number(res.count || (res.models || []).length || 0);
+          setAutoStatus(count > 0 ? `Valid · ${count} model${count === 1 ? '' : 's'} fetched` : 'Valid key.', true);
+          if (Array.isArray(res.models) && res.models.length) {
+            refreshModelSelect(res.models, res.models[0]);
+            const custom = $('#provCustomModel');
+            if (custom && !custom.value.trim()) custom.value = res.models[0];
+          }
+          const statusEl = $('#provConnStatus');
+          if (statusEl) statusEl.textContent = 'connected';
+          window.dispatchEvent(new CustomEvent('pdl:refresh-ai'));
+        } else {
+          setAutoStatus(res.error ? `Invalid or unreachable: ${res.error}` : 'Invalid key.', false);
+        }
+      } catch (err) {
+        setAutoStatus(`Network/validation error: ${err?.message || err}`, false);
+      }
+    };
+    const scheduleAuto = (reason) => {
+      clearTimeout(autoTimer);
+      autoTimer = setTimeout(() => { runAutoValidate(reason).catch(() => {}); }, 500);
+    };
+    keyInput?.addEventListener('paste', () => scheduleAuto('paste'));
+    keyInput?.addEventListener('blur', () => scheduleAuto('blur'));
+    keyInput?.addEventListener('change', () => scheduleAuto('change'));
   }
 
   /* ==================== 3. GITHUB STUDIO ==================== */
