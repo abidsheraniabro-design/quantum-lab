@@ -789,7 +789,7 @@ public final class LinuxManager {
         Process p = activeStreams.get(requestId);
         if (p == null) return false;
         try {
-            OutputStream os = p.getOutputStream();
+            java.io.OutputStream os = p.getOutputStream();
             os.write(text.getBytes(StandardCharsets.UTF_8));
             os.flush();
             return true;
