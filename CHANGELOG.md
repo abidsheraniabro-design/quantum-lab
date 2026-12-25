@@ -4,9 +4,14 @@
 
 ### Fixed
 - **Codex CLI bridge invocation** (`server/cli-adapter.mjs`, `server/cli-bridge.mjs`): pass prompt as positional arg to `codex exec` (not `-` stdin) and always close piped stdin so Codex does not stall with "Reading additional input from stdin. Close stdin to start the turn." Pass `--skip-git-repo-check` (verified: "Allow running Codex outside a Git repository") and `-C <workspace>` (verified: "Tell the agent to use the specified directory as its working root") so Codex runs in the active workspace instead of failing with "Not inside a trusted directory...". Flags verified against `codex exec --help` (codex-cli 0.170.0). Other adapters checked: opencode/gemini already pass arg prompts and bridge closes stdin; claude long-lived stream-json keeps stdin open by design; agy/dsh intentionally not wrapped.
+- **CLI harness browser sign-in OAuth code paste** (`web/harnesses.js`, `web/terminal.js`, `android/.../MainActivity.java`, `android/.../linux/LinuxManager.java`): auth modal shows full selectable OAuth URL + Copy/Open, always-visible paste field for authorization code/callback URL, and submits code to the running CLI stdin (interactive keep-stdin-open stream write/close). Prevents premature dead-end when CLI prints "no graphical browser"/URL; cancel kills child.
+- **CLI installer download progress** (`web/harnesses.js`): curl installer download uses progress output and stream parser shows best-effort % / received-total / speed / ETA in auth sheet; unknown totals not faked.
+- **Provider key auto-detect/validate** (`web/providers.js`, `web/ui-studios.js`): on key paste/blur (debounced) detects provider prefix (AIza/sk-ant-/sk-or-/gsk_/pplx-/hf_/sk-), auto-validates and fetches models, shows status; keys stored via existing vault, never logged.
 
 ### Tests
-- `tests/cli-bridge.test.mjs`: added codex per-prompt spawn test (asserts stdin closed, cwd passed, args include `exec --json --skip-git-repo-check -C <cwd> -m <model> <prompt>`) and buildSpawnSpec codex arg/flag test.
+- `tests/cli-bridge.test.mjs`: codex per-prompt spawn test (stdin closed, cwd passed, args include `exec --json --skip-git-repo-check -C <cwd> -m <model> <prompt>`) + buildSpawnSpec codex arg/flag test.
+- `tests/provider-key-detect.test.mjs`: key-prefix provider detection.
+- `tests/agent-setup.test.mjs`: updated for interactive auth markers and curl progress flag.
 
 ## [1.7.0] — 2026-12-25
 

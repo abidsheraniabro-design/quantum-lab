@@ -7,6 +7,11 @@ Codex CLI bridge fix (verified against `codex exec --help`, codex-cli 0.170.0):
 - Adds `--skip-git-repo-check` and `-C <workspace>` so Codex runs in the active project workspace and does not fail with "Not inside a trusted directory and --skip-git-repo-check was not specified."
 - Other adapters checked: opencode/gemini per-prompt already close stdin and pass prompt args; claude long-lived stream-json intentionally keeps stdin open; agy/dsh not wrapped.
 
+Harness/CLI sign-in + settings fixes:
+- Browser sign-in OAuth code paste: full selectable URL + Copy/Open, always-visible code/callback paste input, submit writes code to running CLI stdin (keep-stdin-open native stream). Cancel kills child.
+- CLI installer download progress: best-effort %/received/total/speed/ETA parsed from stream output (unknown totals not faked).
+- Provider key paste/blur auto-detect (AIza/sk-ant-/sk-or-/gsk_/pplx-/hf_/sk-) + auto-validate/fetch models with status; keys never logged.
+
 ## [1.7.0] — 2026-12-25
 
 Quantum Lab v1.7.0 ships provider full-control foundations (rebuild includes Android wake-lock hardening: 2h PARTIAL_WAKE_LOCK timeout + isHeld() guard): project-confined file/shell agent tools wired into the provider tool loop (alongside browser tools), with permission presets and dangerous-command/path-confinement safety gates.
