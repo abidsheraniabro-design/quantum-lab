@@ -25,6 +25,7 @@ public class MobileOptimizationService extends Service {
     private static final String CHANNEL_ID = "pdl_mobile_optimization";
     private static final int NOTIFICATION_ID = 4501;
     private static final String NO_REASON = "Long operation";
+    private static final long WAKELOCK_TIMEOUT_MS = 2L * 60L * 60L * 1000L; // 2h
 
     private static Context sAppContext;
     private static volatile String sWorkReason;
@@ -149,12 +150,14 @@ public class MobileOptimizationService extends Service {
         PowerManager powerManager = (PowerManager) getSystemService(POWER_SERVICE);
         if (powerManager == null) return;
         wakeLock = powerManager.newWakeLock(PowerManager.PARTIAL_WAKE_LOCK, "pdl_mobile_optimization");
-        wakeLock.acquire();
+        wakeLock.acquire(WAKELOCK_TIMEOUT_MS);   // timeout-based acquire
     }
 
     private void releaseWakeLock() {
         if (wakeLock != null) {
-            wakeLock.release();
+            try {
+                if (wakeLock.isHeld()) wakeLock.release();
+            } catch (RuntimeException ignored) { }
             wakeLock = null;
         }
     }

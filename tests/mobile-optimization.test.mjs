@@ -20,8 +20,9 @@ test('MobileOptimizationService starts a foreground service with a notification 
   includes(service, 'class MobileOptimizationService extends Service', 'service class declaration');
   includes(service, 'startForeground(', 'service must call startForeground');
   includes(service, 'PowerManager.PARTIAL_WAKE_LOCK', 'PARTIAL_WAKE_LOCK required');
-  includes(service, 'wakeLock.acquire();', 'wake lock must be acquired');
-  includes(service, 'wakeLock.release();', 'wake lock must be released');
+  includes(service, 'WAKELOCK_TIMEOUT_MS', 'wake lock timeout constant required');
+  includes(service, 'wakeLock.acquire(WAKELOCK_TIMEOUT_MS);', 'wake lock must be acquired with timeout');
+  includes(service, 'if (wakeLock.isHeld()) wakeLock.release();', 'wake lock must be released only when held');
   includes(service, 'public static synchronized void startWork(String reason)', 'static startWork API');
   includes(service, 'public static synchronized void stopWork()', 'static stopWork API');
   includes(service, 'STOP_FOREGROUND_REMOVE', 'must remove the foreground notification on stop');
