@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.0] — 2026-12-25
+
+### Added (provider full-control)
+- **Agent tools wired to provider tool loop**: `web/agent-tools.js` (tracked) exposes project-confined tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `mkdir`, `shell_exec`, `install_package`) and is merged with browser tools in `web/chat.js`; provider requests send merged tool schemas (Gemini + OpenAI-compatible tool calling paths in `web/providers.js`).
+- **Permission presets & gating**: `smart`, `always_ask`, `auto_safe`, `plan_only` presets with legacy policy mapping, Allow-all chat pref sync, and preset-aware command gating (`web/settings.js`, `web/vault.js` path hardening + file write/delete audit).
+
+### Safety
+- Workspace path confinement rejects traversal/absolute/drive/UNC/control-char escapes; root delete refused.
+- Dangerous shell commands blocked even with Allow all / auto_safe; deny rules apply; shell execution uses timeout/output-cap and cancel when runner supports it.
+- Tool results reported back to the model; bounded tool loop retained.
+
+### Tests
+- Added `tests/agent-tools.test.mjs` (path confinement, dangerous-shell block, approval/deny path, confined write/read/delete, root-delete refusal).
+- Version expectation tests updated to 1.7.0; full `npm test` green.
+
+### Not verified / pending (v1.7.1)
+- Real PRoot shell tool execution/cancel on device.
+- Real symlink-escape behavior on device filesystem.
+- Real provider tool-loop end-to-end with Gemini/OpenAI-compatible models on device.
+- CLI bridges/adapters (agy ACP, OpenCode serve/run mode wiring, Claude permission-mode tightening, Codex app-server/exec adapter) — pending v1.7.1. Existing CLI bridge/harness code remains as-is.
+
 ## [1.6.3] — 2026-12-25
 
 ### Added

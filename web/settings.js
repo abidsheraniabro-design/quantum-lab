@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.6.3';
+  const APP_VERSION = '1.7.0';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -33,12 +33,14 @@
       palette: 'quantum'
     },
     permissions: {
+      preset: 'smart',
       policy: 'balanced',
       autoRun: true,
       reviewEdits: true,
       sandbox: false,
       externalFiles: 'ask',
       approvalScope: 'once',
+      allowAll: false,
       rules: []
     },
     agents: {
@@ -89,6 +91,82 @@
     return patch === undefined ? base : patch;
   }
 
+  const PERMISSION_PRESETS = ['smart', 'always_ask', 'auto_safe', 'plan_only'];
+  const PERMISSION_PRESET_LABELS = {
+    smart: 'Smart safety',
+    always_ask: 'Ask always',
+    auto_safe: 'Auto safe',
+    plan_only: 'Plan only'
+  };
+  const LEGACY_POLICY_TO_PRESET = {
+    balanced: 'smart',
+    ask: 'always_ask',
+    turbo: 'auto_safe',
+    standard: 'auto_safe',
+    custom: 'smart'
+  };
+  const PRESET_TO_POLICY = {
+    smart: 'balanced',
+    always_ask: 'ask',
+    auto_safe: 'turbo',
+    plan_only: 'ask'
+  };
+
+  function normalizePermissionPreset(value) {
+    const raw = String(value || '').trim();
+    if (PERMISSION_PRESETS.includes(raw)) return raw;
+    return LEGACY_POLICY_TO_PRESET[raw] || 'smart';
+  }
+
+  function permissionPresetToPolicy(preset) {
+    return PRESET_TO_POLICY[normalizePermissionPreset(preset)] || 'balanced';
+  }
+
+  function normalizePermissions(perms) {
+    const p = perms && typeof perms === 'object' ? { ...perms } : {};
+    const preset = normalizePermissionPreset(p.preset || p.policy);
+    p.preset = preset;
+    p.policy = permissionPresetToPolicy(preset);
+    if (typeof p.allowAll !== 'boolean') p.allowAll = preset === 'auto_safe';
+    if (!Array.isArray(p.rules)) p.rules = [];
+    return p;
+  }
+
+  function readChatPrefs() {
+    try {
+      const raw = JSON.parse(localStorage.getItem('pdl.chat.prefs.v1') || 'null');
+      return raw && typeof raw === 'object' ? raw : null;
+    } catch { return null; }
+  }
+
+  function writeChatAllowAll(allowAll) {
+    try {
+      const current = readChatPrefs() || {};
+      if (current.allowAll === !!allowAll) return false;
+      current.allowAll = !!allowAll;
+      localStorage.setItem('pdl.chat.prefs.v1', JSON.stringify(current));
+      return true;
+    } catch { return false; }
+  }
+
+  function syncPermissionPresetFromChatPrefs(options = {}) {
+    const chat = readChatPrefs();
+    if (!chat || typeof chat.allowAll !== 'boolean') return false;
+    const current = normalizePermissionPreset(prefs?.permissions?.preset || prefs?.permissions?.policy);
+    let next = current;
+    if (chat.allowAll === true) next = 'auto_safe';
+    else if (chat.allowAll === false && current === 'auto_safe') next = 'smart';
+    if (next === current) return false;
+    prefs.permissions = normalizePermissions({ ...(prefs.permissions || {}), preset: next, allowAll: chat.allowAll });
+    if (options.persist) {
+      try { localStorage.setItem(PREFS_KEY, JSON.stringify(prefs)); } catch { /* ignore */ }
+    }
+    if (options.dispatch) {
+      try { window.dispatchEvent(new CustomEvent('pdl:prefs-change', { detail: { prefs } })); } catch { /* ignore */ }
+    }
+    return true;
+  }
+
   function loadPrefs() {
     let stored = null;
     try { stored = JSON.parse(localStorage.getItem(PREFS_KEY) || 'null'); } catch { /* ignore */ }
@@ -96,13 +174,19 @@
     if (!stored) {
       try { prefs.theme.mode = window.PDLVault?.getTheme?.() === 'light' ? 'light' : 'dark'; } catch { /* ignore */ }
     }
-    if (!Array.isArray(prefs.permissions.rules)) prefs.permissions.rules = [];
+    prefs.permissions = normalizePermissions(prefs.permissions);
     if (!Array.isArray(prefs.slashCommands)) prefs.slashCommands = [];
     if (!Array.isArray(prefs.mcpServers)) prefs.mcpServers = [];
     return prefs;
   }
 
   let prefs = loadPrefs();
+  // Sync global "Allow all" chat pref into permission preset on startup.
+  try {
+    const chat = readChatPrefs();
+    if (chat && chat.allowAll === true) prefs.permissions = normalizePermissions({ ...(prefs.permissions || {}), preset: 'auto_safe', allowAll: true });
+    else if (chat && chat.allowAll === false && normalizePermissionPreset(prefs.permissions?.preset) === 'auto_safe') prefs.permissions = normalizePermissions({ ...(prefs.permissions || {}), preset: 'smart', allowAll: false });
+  } catch { /* ignore */ }
 
   function effectiveMode() {
     const mode = prefs.theme.mode;
@@ -967,15 +1051,23 @@
   const POLICY_LABELS = { balanced: 'Smart safety', ask: 'Ask first', standard: 'Full machine', turbo: 'Auto-run', custom: 'Custom' };
 
   function sectionCommands() {
-    const p = prefs.permissions;
+    const p = normalizePermissions(prefs.permissions || {});
+    prefs.permissions = p;
     const rules = p.rules || [];
+    const preset = getPermissionPreset();
     return `
       <p class="set-lede">Auto-run policy, sandbox mode and tool approvals. Rules are enforced when the AI offers a runnable command.</p>
+      ${card('Permission presets', `
+        <div class="set-chips">
+          ${PERMISSION_PRESETS.map((id) => `<button type="button" class="set-chip ${preset === id ? 'is-active' : ''}" data-perm-preset="${id}" title="${esc(PERMISSION_PRESET_LABELS[id])}">${esc(PERMISSION_PRESET_LABELS[id])}</button>`).join('')}
+        </div>
+        <p class="set-hint">${preset === 'auto_safe' ? 'Auto safe runs safe commands without prompts (dangerous commands are still blocked).' : preset === 'always_ask' ? 'Ask always confirms every command before it runs.' : preset === 'plan_only' ? 'Plan only blocks command execution and file mutations; reads can still be reviewed.' : 'Smart safety runs explicit safe commands and blocks denied commands.'}</p>
+      `)}
       ${card('Security presets', `
         <div class="set-chips">
           ${[['balanced', 'Default', 'Terminal asks on risky commands'], ['ask', 'Ask first', 'Confirm every command'], ['standard', 'Full machine', 'Direct commands, full file access'], ['turbo', 'Turbo', 'Full auto-run'], ['custom', 'Custom', 'Granular controls']].map(([id, name, sub]) => `<button type="button" class="set-chip ${p.policy === id ? 'is-active' : ''}" data-policy="${id}" title="${esc(sub)}">${esc(name)}</button>`).join('')}
         </div>
-        <p class="set-hint">${p.policy === 'turbo' ? 'Turbo executes every accepted command immediately.' : p.policy === 'ask' ? 'Every command asks for approval first.' : p.policy === 'custom' ? 'Custom uses the rules below.' : 'Smart safety runs explicit Run clicks and blocks denied commands.'}</p>
+        <p class="set-hint">Legacy compatibility presets. Selecting one maps to a permission preset.</p>
       `)}
       ${card('Enforcement', `
         ${toggleRow('Auto-run accepted commands', 'Skip the confirmation prompt when a Run button is tapped', 'permissions.autoRun', p.autoRun)}
@@ -1465,7 +1557,7 @@
     { id: 'slash', title: 'Slash Commands', subtitle: 'Your own / commands and what they expand to', icon: 'code', group: 'Tools & runtime', render: sectionSlash, badge: () => `${prefs.slashCommands.length} custom` },
     { id: 'skills', title: 'Skills & Plugins', subtitle: 'Agent capabilities and extensions', icon: 'flask', group: 'Tools & runtime', render: sectionSkills, badge: () => { try { const st = window.PDLMarketplace.loadState(); return `${Object.values(st.skills || {}).filter((s) => s.installed).length} skills`; } catch { return '0 skills'; } } },
     { id: 'terminal', title: 'Terminal & Shell', subtitle: 'Rootfs, styling and buffer size', icon: 'terminal', group: 'Tools & runtime', render: sectionTerminal, badge: () => { try { return window.PDLTerminal?.state?.()?.linux?.running ? 'Linux running' : 'Local'; } catch { return 'Local'; } } },
-    { id: 'commands', title: 'Commands & Permissions', subtitle: 'Auto-run policy, sandbox and approvals', icon: 'shield', group: 'Tools & runtime', render: sectionCommands, badge: () => POLICY_LABELS[prefs.permissions.policy] || 'Custom' },
+    { id: 'commands', title: 'Commands & Permissions', subtitle: 'Auto-run policy, sandbox and approvals', icon: 'shield', group: 'Tools & runtime', render: sectionCommands, badge: () => PERMISSION_PRESET_LABELS[getPermissionPreset()] || POLICY_LABELS[prefs.permissions.policy] || 'Custom' },
     { id: 'diagnostics', title: 'Diagnostics & Performance', subtitle: 'Network inspector, metrics and HUD', icon: 'bug', group: 'Tools & runtime', render: sectionDiagnostics, badge: () => prefs.diagnostics.hud ? 'HUD on' : 'Inspector' },
 
     { id: 'backups', title: 'Backups & Restore', subtitle: 'Settings, projects, chats and ZIPs', icon: 'download', group: 'Data & privacy', render: sectionBackups, badge: () => 'Local' },
@@ -1524,6 +1616,7 @@
   }
 
   function open(sectionId = 'main') {
+    syncPermissionPresetFromChatPrefs({ persist: true, dispatch: false });
     const wrap = ensureOverlay();
     ui.stack = sectionId === 'main' ? [] : ['main'];
     ui.current = SECTION_MAP[sectionId] ? sectionId : 'main';
@@ -1965,32 +2058,78 @@
       notify('Blocked dangerous command');
       return false;
     }
-    const name = cmd.split(/\s+/)[0].replace(/^.*\//, '');
-    const rules = Array.isArray(prefs.permissions?.rules) ? prefs.permissions.rules : [];
-    const denied = rules.find((r) => r && r.decision === 'deny' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+    const denied = commandRuleMatch(cmd, 'deny');
     if (denied) { notify(`Blocked by permission rule: ${denied.pattern}`); return false; }
-    const allowed = rules.find((r) => r && r.decision === 'allow' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+
+    const preset = normalizePermissionPreset(options?.preset || prefs?.permissions?.preset || prefs?.permissions?.policy);
+    if (preset === 'plan_only') {
+      notify('Blocked by Plan only preset');
+      return false;
+    }
+
+    const allowed = commandRuleMatch(cmd, 'allow');
     if (allowed) return true;
-    const askRule = rules.some((r) => r && r.decision === 'ask' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
-    const p = prefs.permissions || {};
+    const askRule = commandRuleMatch(cmd, 'ask');
+
     const hasAllowAll = Object.prototype.hasOwnProperty.call(options || {}, 'allowAll');
+    const allowAll = hasAllowAll ? options.allowAll === true : (prefs?.permissions?.allowAll === true || preset === 'auto_safe');
+
+    // Explicit chat-level Allow all switch: ON auto-runs safe commands (dangerous
+    // commands and deny rules were already rejected above); OFF always asks.
     if (hasAllowAll) {
-      // Chat "Allow all" is explicit: ON auto-runs only safe commands (dangerous
-      // commands and deny rules were already rejected above); OFF always asks.
-      if (options.allowAll === true) return true;
+      if (askRule) return await confirmCommand(cmd);
+      if (allowAll) return true;
       return await confirmCommand(cmd);
     }
-    if (p.policy === 'turbo' && p.policy !== 'ask') return true;
-    if (askRule || p.policy === 'ask') return await confirmCommand(cmd);
+
+    if (preset === 'auto_safe' || allowAll) return true;
+    if (preset === 'always_ask' || askRule) return await confirmCommand(cmd);
+
+    // smart (legacy balanced/custom/standard) preserves legacy autoRun behavior.
+    const p = prefs.permissions || {};
     if (p.autoRun) return true;
     return await confirmCommand(cmd);
   }
 
+  function commandRuleMatch(command, decision) {
+    const cmd = String(command || '').trim();
+    if (!cmd) return null;
+    const name = cmd.split(/\s+/)[0].replace(/^.*\//, '');
+    const rules = Array.isArray(prefs.permissions?.rules) ? prefs.permissions.rules : [];
+    return rules.find((r) => r && r.decision === decision && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name))) || null;
+  }
+
+  function isDeniedCommand(command) {
+    const cmd = String(command || '').trim();
+    if (!cmd) return false;
+    if (isDangerousCommand(cmd)) return true;
+    return !!commandRuleMatch(cmd, 'deny');
+  }
+
+  function getPermissionPreset() {
+    const chat = readChatPrefs();
+    const current = normalizePermissionPreset(prefs?.permissions?.preset || prefs?.permissions?.policy);
+    if (chat && chat.allowAll === true) return 'auto_safe';
+    if (chat && chat.allowAll === false && current === 'auto_safe') return 'smart';
+    return current;
+  }
+
+  function setPermissionPreset(preset, options = {}) {
+    const next = normalizePermissionPreset(preset);
+    prefs.permissions = normalizePermissions({ ...(prefs.permissions || {}), preset: next, allowAll: next === 'auto_safe' });
+    applyPrefs();
+    if (options.syncChat !== false) writeChatAllowAll(next === 'auto_safe');
+    if (options.persist !== false) persist();
+    if (options.dispatch === true) {
+      try { window.dispatchEvent(new CustomEvent('pdl:prefs-change', { detail: { prefs } })); } catch { /* ignore */ }
+    }
+    return next;
+  }
+
   function canExecute(command) {
     const cmd = String(command || '').trim();
-    if (!cmd || isDangerousCommand(cmd)) return false;
-    const name = cmd.split(/\s+/)[0].replace(/^.*\//, '');
-    return !(prefs.permissions.rules || []).some((r) => r.decision === 'deny' && r.type === 'command' && (matchesPattern(r.pattern, cmd) || matchesPattern(r.pattern, name)));
+    if (!cmd) return false;
+    return !isDeniedCommand(cmd);
   }
 
   /* ---------------- backups ---------------- */
@@ -2538,13 +2677,20 @@
     }
 
     if (id === 'commands') {
+      $$('[data-perm-preset]', body).forEach((btn) => btn.addEventListener('click', () => {
+        setPermissionPreset(btn.dataset.permPreset);
+        render('commands');
+      }));
       $$('[data-policy]', body).forEach((btn) => btn.addEventListener('click', () => {
         const policy = btn.dataset.policy;
-        const patch = { permissions: { policy } };
-        if (policy === 'turbo') { patch.permissions.autoRun = true; patch.permissions.reviewEdits = false; }
-        if (policy === 'balanced' || policy === 'standard') { patch.permissions.autoRun = true; patch.permissions.reviewEdits = true; }
-        if (policy === 'ask') { patch.permissions.autoRun = false; patch.permissions.reviewEdits = true; }
+        const preset = normalizePermissionPreset(policy);
+        const patch = { permissions: { ...normalizePermissions({ ...(prefs.permissions || {}), preset, policy: permissionPresetToPolicy(preset) }) } };
+        if (policy === 'turbo') { patch.permissions.autoRun = true; patch.permissions.reviewEdits = false; patch.permissions.allowAll = true; patch.permissions.preset = 'auto_safe'; patch.permissions.policy = 'turbo'; }
+        if (policy === 'balanced' || policy === 'standard') { patch.permissions.autoRun = true; patch.permissions.reviewEdits = true; patch.permissions.allowAll = false; patch.permissions.preset = 'smart'; patch.permissions.policy = policy; }
+        if (policy === 'ask') { patch.permissions.autoRun = false; patch.permissions.reviewEdits = true; patch.permissions.allowAll = false; patch.permissions.preset = 'always_ask'; patch.permissions.policy = 'ask'; }
+        if (policy === 'custom') { patch.permissions.autoRun = !!prefs.permissions?.autoRun; patch.permissions.reviewEdits = prefs.permissions?.reviewEdits !== false; patch.permissions.allowAll = false; patch.permissions.preset = 'smart'; patch.permissions.policy = 'balanced'; }
         patchPrefs(patch);
+        writeChatAllowAll(!!patch.permissions.allowAll);
         render('commands');
       }));
       $$('[data-rule-template]', body).forEach((chip) => chip.addEventListener('click', () => {
@@ -2646,6 +2792,21 @@
     else if (mq.addListener) mq.addListener(onChange);
   } catch { /* ignore */ }
 
+  window.addEventListener('storage', (event) => {
+    if (!event || event.key !== 'pdl.chat.prefs.v1') return;
+    const changed = syncPermissionPresetFromChatPrefs({ persist: true, dispatch: false });
+    if (changed && isOpen() && ui.current === 'commands') render('commands');
+  });
+  window.addEventListener('focus', () => {
+    const changed = syncPermissionPresetFromChatPrefs({ persist: true, dispatch: false });
+    if (changed && isOpen() && ui.current === 'commands') render('commands');
+  });
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    const changed = syncPermissionPresetFromChatPrefs({ persist: true, dispatch: false });
+    if (changed && isOpen() && ui.current === 'commands') render('commands');
+  });
+
   window.addEventListener('pdl:proxy-status', () => syncProxyUi());
 
   window.addEventListener('pdl:assistant-complete', (event) => {
@@ -2681,6 +2842,11 @@
     gateCommand,
     canExecute,
     isDangerousCommand,
+    isDeniedCommand,
+    getPermissionPreset,
+    setPermissionPreset,
+    normalizePermissionPreset,
+    permissionPresetLabels: () => ({ ...PERMISSION_PRESET_LABELS }),
     notify,
     startTermBridge,
     stopTermBridge,

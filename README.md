@@ -2,9 +2,15 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.6.3)
+## Current status (v1.7.0)
 
-> v1.6.3 is the current version on `main`: Clean AntiGem-style AI Chat UI, 5 original circular agent SVG icons (`Antigravity`, `Claude`, `OpenCode`, `Codex`, `DeepSeek`), drawer-bottom Accounts trigger (removed from bottom dock), and mobile keyboard-open dock hiding. v1.6.2 added the Unified Accounts Sheet; v1.6.1 added Context Memory, usage/token bars and the Working status strip. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.7.0 is the current release target on `main`: provider full-control wiring (project-confined file/shell agent tools merged into the provider tool loop) plus permission presets and path/shell safety hardening. v1.6.3 kept the clean AntiGem-style AI Chat UI, 5 original circular agent SVG icons, drawer-bottom Accounts trigger, and mobile keyboard-open dock hiding. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Provider full-control (v1.7.0)
+
+- **Agent tools in provider tool loop**: `web/agent-tools.js` exposes project-confined tools (`list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `mkdir`, `shell_exec`, `install_package`) and is wired into chat/provider tool calling alongside existing browser tools.
+- **Safety gates**: permission presets (`smart/always_ask/auto_safe/plan_only`), Allow-all sync, dangerous-command blocking (even Allow all), deny-rule enforcement, workspace path confinement, output cap/timeout.
+- **Not verified**: real on-device PRoot execution/cancel, real device symlink-escape behavior, real end-to-end provider tool loop on device. CLI bridges (agy/OpenCode/Claude/Codex) are pending v1.7.1.
 
 ### Clean Chat UI, Agent Icons & Dock Fixes (v1.6.3)
 - **Implemented** — `web/agent-icons.js` provides 5 circular pastel/gradient SVG icons (`Antigravity` rainbow A, `Claude` orange starburst, `OpenCode` black square, `Codex` purple cloud/code, `DeepSeek` blue whale) wired into the chat agent row, Accounts Sheet cards, Sessions drawer filter tabs, and per-agent Settings rows with real status dots and active selection ring. Clicking switches `PDLProviders.saveChatModel` (or opens sign-in/install) and updates the composer placeholder (`Reply to <model>...`) and model pill (`✦ <model-id> ⌄`). Removed the bottom-dock Accounts slot and pinned an Accounts row with stacked avatars at the bottom of the Sessions drawer. Added `body.keyboard-open` (`visualViewport` + `focusin`/`focusout`) to hide `.tabbar` and `.term-chips` while typing.

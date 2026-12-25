@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.6.3';
+  const APP_VERSION = '1.7.0';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 

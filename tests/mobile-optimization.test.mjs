@@ -110,14 +110,14 @@ test('web/terminal.js refits on visualViewport resize (mobile keyboard)', () => 
   includes(terminal, "window.addEventListener('resize', () => fitNow())");
 });
 
-test('version strings are 1.6.3', () => {
+test('version strings are 1.7.0', () => {
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.6.3');
-  includes(text('android/app/build.gradle'), "versionName '1.6.3'");
-  includes(text('web/app.js'), "const APP_VERSION = '1.6.3'");
-  includes(text('web/settings.js'), "const APP_VERSION = '1.6.3'");
-  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.6.3'");
-  includes(text('web/index.html'), 'v1.6.3');
+  assert.equal(pkg.version, '1.7.0');
+  includes(text('android/app/build.gradle'), "versionName '1.7.0'");
+  includes(text('web/app.js'), "const APP_VERSION = '1.7.0'");
+  includes(text('web/settings.js'), "const APP_VERSION = '1.7.0'");
+  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.7.0'");
+  includes(text('web/index.html'), 'v1.7.0');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
 });
 
@@ -289,7 +289,7 @@ test('keyboard-open hides bottom dock and terminal toolbar on focus/visualViewpo
     setTimeout,
     clearTimeout,
     requestAnimationFrame: (fn) => { fn(); return 1; },
-    navigator: { userAgent: 'QuantumLab/1.6.3' },
+    navigator: { userAgent: 'QuantumLab/1.7.0' },
     location: { hash: '#ai', protocol: 'https:' },
     history: { replaceState: () => {} },
     localStorage: { getItem: () => null, setItem: () => {}, clear: () => {} },

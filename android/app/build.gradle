@@ -23,7 +23,7 @@ android {
         minSdk 24
         targetSdk 28
         versionCode buildVersionCode
-        versionName '1.6.3'
+        versionName '1.7.0'
         resourceConfigurations += ['en']
     }
 

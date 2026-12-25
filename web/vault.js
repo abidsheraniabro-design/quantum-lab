@@ -280,6 +280,24 @@
     return histDbPromise;
   }
 
+  function validateProjectPath(path) {
+    const raw = String(path == null ? '' : path);
+    if (!raw.trim()) throw new Error('Invalid path: path is required');
+    if (/[\x00-\x1f\x7f]/.test(raw)) throw new Error('Invalid path: control characters are not allowed');
+    if (raw.includes('\\')) throw new Error('Invalid path: backslashes are not allowed');
+    if (/^[A-Za-z]:[\\/]/.test(raw) || /^[A-Za-z]:$/.test(raw)) throw new Error('Invalid path: drive paths are not allowed');
+    if (raw.startsWith('//')) throw new Error('Invalid path: UNC paths are not allowed');
+    if (raw.startsWith('/') || raw === '~' || raw.startsWith('~/')) throw new Error('Invalid path: absolute paths are not allowed');
+
+    const normalized = raw.replace(/\\/g, '/').replace(/^\.\/+/, '').replace(/\/+/g, '/').replace(/\/$/, '');
+    if (!normalized || normalized === '.') throw new Error('Invalid path: path is required');
+    const parts = normalized.split('/');
+    if (parts.some((part) => !part || part === '.' || part === '..')) {
+      throw new Error('Invalid path: parent traversal is not allowed');
+    }
+    return normalized;
+  }
+
   async function listProjectFiles(projectId) {
     const db = await openFsDb();
     const tx = db.transaction('files', 'readonly');
@@ -288,8 +306,7 @@
   }
 
   async function writeProjectFile(projectId, path, content, { encoding = 'utf8', isDir = false, source = 'user' } = {}) {
-    const clean = String(path || '').replace(/\\/g, '/').replace(/^\.?\//, '');
-    if (!clean || clean.includes('..')) throw new Error('Invalid path: ' + path);
+    const clean = validateProjectPath(path);
     const db = await openFsDb();
     const id = `${projectId}::${clean}`;
 
@@ -312,6 +329,15 @@
     const wtx = db.transaction('files', 'readwrite');
     await idbReq(wtx.objectStore('files').put(record));
 
+    logAudit('file.write', {
+      projectId: String(projectId || ''),
+      path: clean,
+      isDir: !!isDir,
+      encoding,
+      source: String(source || 'user'),
+      bytes: typeof record.content === 'string' ? record.content.length : 0
+    });
+
     // Update project updatedAt
     try {
       const list = JSON.parse(localStorage.getItem(PROJECTS_KEY) || '[]');
@@ -325,10 +351,12 @@
   }
 
   async function deleteProjectFile(projectId, path) {
+    const clean = validateProjectPath(path);
     const db = await openFsDb();
-    const id = `${projectId}::${path}`;
+    const id = `${projectId}::${clean}`;
     const tx = db.transaction('files', 'readwrite');
     await idbReq(tx.objectStore('files').delete(id));
+    logAudit('file.delete', { projectId: String(projectId || ''), path: clean });
   }
 
   async function recordFileHistory(projectId, path, content, source = 'edit') {

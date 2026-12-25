@@ -1269,6 +1269,28 @@
     return typeof window !== 'undefined' && window.PDLBrowserAgent && typeof window.PDLBrowserAgent.toolDefinitions === 'function';
   }
 
+  function agentToolsAvailable() {
+    return typeof window !== 'undefined' && window.PDLAgentTools && typeof window.PDLAgentTools.toolDefinitions === 'function' && typeof window.PDLAgentTools.executeTool === 'function';
+  }
+
+  function availableToolDefinitions() {
+    const defs = [];
+    if (agentToolsAvailable()) {
+      try { defs.push(...window.PDLAgentTools.toolDefinitions()); } catch { /* ignore */ }
+    }
+    if (browserToolsAvailable()) {
+      try { defs.push(...window.PDLBrowserAgent.toolDefinitions()); } catch { /* ignore */ }
+    }
+    return defs;
+  }
+
+  function isAgentToolName(name) {
+    if (!agentToolsAvailable()) return false;
+    try {
+      return window.PDLAgentTools.toolDefinitions().some((tool) => tool && tool.name === name);
+    } catch { return false; }
+  }
+
   function systemPrompt(contextBlock, compressedContext = '') {
     const modeInstructions = [];
     if (runtime.prefs.plan) modeInstructions.push('Plan mode is enabled: begin with a short, actionable numbered plan, then provide the answer or implementation.');
@@ -1277,16 +1299,23 @@
     if (runtime.prefs.reasoning === 'high') modeInstructions.push('Think carefully through edge cases and verify your approach; show only a concise rationale, not hidden chain-of-thought.');
     if (runtime.prefs.auto !== false) modeInstructions.push('Auto mode: choose the response depth and structure that best fits the request.');
     let toolNote = 'Browser tools are not available in this build. Never claim you opened a website or performed any action unless the user context explicitly shows it.';
+    const notes = [];
+    if (agentToolsAvailable()) {
+      const names = window.PDLAgentTools.toolDefinitions().map((tool) => tool.name).join(', ');
+      notes.push(`You have project file/shell tools available: ${names}. Use them to inspect, edit, create, delete files and run commands inside the active project workspace when helpful. All paths are confined to the project workspace; dangerous commands are always refused. Respect permission/approval results: if a tool result says denied/blocked/error, report it honestly and do not pretend the action happened.`);
+    }
     if (browserToolsAvailable()) {
       const names = window.PDLBrowserAgent.toolDefinitions().map((tool) => tool.name).join(', ');
-      toolNote = `You have browser tools available: ${names}. Use them only when the user asks you to inspect or interact with a website. Starting a browser session and every navigation require explicit user approval; if a tool result says "denied by user" or returns an error, report that honestly and do not pretend the action happened. Never claim you ran code, opened a website, clicked, typed, or took a screenshot unless the tool result or user context explicitly shows it.`;
+      notes.push(`You have browser tools available: ${names}. Use them only when the user asks you to inspect or interact with a website. Starting a browser session and every navigation require explicit user approval; if a tool result says "denied by user" or returns an error, report that honestly and do not pretend the action happened.`);
     }
+    if (notes.length) toolNote = notes.join(' ');
     return [
       'You are Quantum AI, the assistant inside Quantum Lab — a free, offline-first Android development environment.',
       'Answer in GitHub-flavored Markdown. Use fenced code blocks with language tags. Be direct, correct, and useful.',
       'When sharing runnable files, use fenced blocks tagged like ```file:relative/path.ext so the app can propose changes.',
       'When a shell command should be executed on the device (for example npm install, npm run build, python3 app.py or apt install), put that command alone in a fenced ```run block. The app shows a Run button that executes it in the on-device Ubuntu terminal.',
       toolNote,
+      'Never claim you ran code, changed a file, opened a website, clicked, typed, or took a screenshot unless the tool result or user context explicitly shows it.',
       ...modeInstructions,
       compressedContext || '',
       window.PDLSettings?.contextPrompt?.() || '',
@@ -1457,7 +1486,7 @@
 
     const history = await buildHistory(session, { vision });
     const loopMessages = history.map((m) => ({ role: m.role, content: m.content }));
-    const tools = browserToolsAvailable() ? window.PDLBrowserAgent.toolDefinitions() : [];
+    const tools = availableToolDefinitions();
     const thinkingEnabled = runtime.prefs.thinking !== false;
     const compressedContext = contextMemoryBlock(session);
     let limitReached = false;
@@ -1570,11 +1599,25 @@
           scrollToBottom();
 
           let toolResult;
-          if (!window.PDLBrowserAgent || typeof window.PDLBrowserAgent.executeTool !== 'function') {
-            toolResult = { ok: false, error: 'Browser tools are unavailable' };
-          } else {
+          const toolName = String(tc?.name || '');
+          const useAgentTool = isAgentToolName(toolName);
+          const useBrowserTool = !useAgentTool && browserToolsAvailable();
+          if (useAgentTool) {
             try {
-              toolResult = await window.PDLBrowserAgent.executeTool(tc.name, tc.args, {
+              toolResult = await window.PDLAgentTools.executeTool(toolName, tc.args || {}, {
+                providerId: target.providerId,
+                agentName: 'Quantum AI',
+                allowAll: !!runtime.prefs.allowAll,
+                preset: window.PDLSettings?.getPermissionPreset?.(),
+                projectId: runtime.projectId || window.PDLVault?.loadSettings?.()?.lastProject || '',
+                signal: runtime.abort?.signal || null
+              });
+            } catch (error) {
+              toolResult = { ok: false, error: error?.message || String(error) };
+            }
+          } else if (useBrowserTool) {
+            try {
+              toolResult = await window.PDLBrowserAgent.executeTool(toolName, tc.args || {}, {
                 providerId: target.providerId,
                 agentName: 'Quantum AI',
                 allowAll: !!runtime.prefs.allowAll
@@ -1582,6 +1625,8 @@
             } catch (error) {
               toolResult = { ok: false, error: error?.message || String(error) };
             }
+          } else {
+            toolResult = { ok: false, error: `Tool unavailable: ${toolName || 'unknown'}` };
           }
 
           if (runtime.abort.signal.aborted) {

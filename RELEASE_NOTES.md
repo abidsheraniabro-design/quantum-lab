@@ -1,5 +1,14 @@
 # Release notes
 
+## [1.7.0] — 2026-12-25
+
+Quantum Lab v1.7.0 ships provider full-control foundations: project-confined file/shell agent tools wired into the provider tool loop (alongside browser tools), with permission presets and dangerous-command/path-confinement safety gates.
+
+- File/shell tools: `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `mkdir`, `shell_exec`, `install_package` (workspace-confined).
+- Safety: dangerous commands always blocked (even Allow all), deny rules enforced, path traversal/absolute/symlink-escape protections, output cap/timeout.
+- Not verified on device: real PRoot execution/cancel, real symlink escape on device fs, real end-to-end provider tool loop.
+- CLI bridges (agy/OpenCode/Claude/Codex) are not shipped as new adapters in v1.7.0; pending v1.7.1.
+
 ## [1.6.3] — 2026-12-25
 
 ### Added
