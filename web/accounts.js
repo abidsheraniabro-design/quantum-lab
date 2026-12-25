@@ -253,12 +253,17 @@
       ? '<span class="acct-spinner" aria-hidden="true"></span>'
       : '<span class="dot" aria-hidden="true"></span>';
 
+    const iconCircle = window.QLAgentIcons?.circleHtml?.(acct.id, { size: 'md', showDot: false });
+    const avatarHtml = iconCircle
+      ? `<span class="acct-avatar acct-avatar-svg ${esc(acct.accent)}">${iconCircle}</span>`
+      : `<span class="acct-avatar ${esc(acct.accent)}">${esc(acct.short)}</span>`;
+
     return `
       <div class="acct-card is-${esc(acct.status)}" data-account-card="${esc(acct.id)}" data-account-status="${esc(acct.status)}">
         <div class="acct-top">
           <div class="acct-id">
             <span class="acct-avatar-wrap">
-              <span class="acct-avatar ${esc(acct.accent)}">${esc(acct.short)}</span>
+              ${avatarHtml}
               <span class="acct-avatar-dot is-${esc(acct.status)}" aria-hidden="true"></span>
             </span>
             <div class="acct-id-text">
@@ -301,13 +306,23 @@
   }
 
   function renderDockAvatars(accounts = getAccountsSnapshot()) {
-    const html = accounts.map((a) => `
-      <span class="acct-mini-av ${esc(a.accent)} is-${esc(a.status)}" title="${esc(a.name)}: ${esc(a.statusLabel)}">
-        <span>${esc(a.short)}</span>
+    const html = accounts.map((a) => {
+      const svg = window.QLAgentIcons?.svg?.(a.id);
+      const canonical = window.QLAgentIcons?.resolveId?.(a.id) || a.id;
+      const bgClass = svg ? `ql-bg-${esc(canonical)}` : esc(a.accent);
+      return `
+      <span class="acct-mini-av ${bgClass} is-${esc(a.status)}" data-agent-icon="${esc(canonical)}" title="${esc(a.name)}: ${esc(a.statusLabel)}">
+        ${svg || `<span>${esc(a.short)}</span>`}
         <span class="acct-mini-dot is-${esc(a.status)}"></span>
-      </span>`).join('');
-    const targets = [$('#dockAccountAvatars'), $('#profileAccountAvatars')].filter(Boolean);
+      </span>`;
+    }).join('');
+    const targets = [$('#drawerAccountAvatars'), $('#profileAccountAvatars')].filter(Boolean);
     targets.forEach((el) => { el.innerHTML = html; });
+    const drawerSub = $('#drawerAccountsSub');
+    if (drawerSub) {
+      const readyCount = accounts.filter((a) => a.status === 'ready').length;
+      drawerSub.textContent = `${readyCount} of ${accounts.length} ready`;
+    }
   }
 
   async function refreshDiscovery({ force = false, onlyIfOpen = false } = {}) {
@@ -453,6 +468,7 @@
 
   function open() {
     if (!window.PDLShell?.openSheet) return null;
+    try { window.PDLChat?.closeDrawer?.(); } catch { /* ignore */ }
     window.PDLShell.openSheet('Accounts', renderSheetHtml());
     const body = $('#sheetBody');
     bindSheetEvents(body);

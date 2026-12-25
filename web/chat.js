@@ -45,7 +45,8 @@
     workingTimer: null,
     workingStartedAt: 0,
     memoryCardSig: '',
-    chatPinnedBottom: true
+    chatPinnedBottom: true,
+    drawerAgentFilter: 'all'
   };
 
   /* ---------------- persistence ---------------- */
@@ -292,7 +293,26 @@
       chip.classList.toggle('is-active', active);
       chip.setAttribute('aria-selected', String(active));
       chip.title = `${def.name} · ${status === 'ready' ? 'Ready' : status === 'auth' ? 'Sign-in required' : 'Not installed'}`;
+      if (window.QLAgentIcons && typeof chip.querySelector === 'function') {
+        const hasName = chip.querySelector('.agent-chip-name');
+        const circle = chip.querySelector('.ql-agent-circle');
+        if (!hasName || !circle) {
+          chip.innerHTML = `${window.QLAgentIcons.circleHtml(def.id, { size: 'lg', status, active, showDot: true })}<span class="agent-chip-name">${esc(def.name)}</span>`;
+        } else {
+          circle.classList?.toggle('is-active', active);
+          const dot = circle.querySelector('.agent-status-dot');
+          if (dot && dot.dataset) dot.dataset.status = status;
+        }
+      }
     });
+  }
+
+  function composerPlaceholder(target) {
+    if (runtime.busy) return 'Generating… tap stop to interrupt';
+    const model = target?.model ? String(target.model).trim() : '';
+    if (model) return `Reply to ${model}...`;
+    if (target?.providerId) return `Reply to ${providerLabel(target.providerId)}...`;
+    return 'Message Quantum AI…';
   }
 
   function updateTopStatus(target, connectedCount) {
@@ -324,6 +344,8 @@
     }
     const composerModel = $('#aiComposerModel');
     if (composerModel) {
+      composerModel.classList?.toggle('is-ready', !!target);
+      composerModel.classList?.toggle('needs-setup', !target);
       const dot = composerModel.querySelector('.dot');
       if (dot) {
         dot.classList.toggle('ok', !!target);
@@ -332,7 +354,11 @@
     }
     const composerModelText = $('#aiComposerModelText');
     if (composerModelText) {
-      composerModelText.textContent = target ? `${providerLabel(target.providerId)} · ${target.model}` : 'Choose model';
+      composerModelText.textContent = target ? (target.model || providerLabel(target.providerId)) : 'Choose model';
+    }
+    const input = $('#aiChatInput');
+    if (input) {
+      input.placeholder = composerPlaceholder(target);
     }
     updateTopStatus(target, connected.length);
     updateAgentChips(target?.providerId || '');
@@ -895,21 +921,8 @@
   async function renderQuickSetup() {
     const box = $('#aiQuickSetup');
     if (!box) return;
-    const gmail = window.PDLGmail?.getAccount?.() || { connected: false };
-    const connected = await window.PDLProviders.getConnectedProviders();
-    const pills = [];
-    if (!gmail.connected) {
-      pills.push(`<button type="button" class="ql-setup-btn amber" id="quickGmailBtn"><svg class="ico"><use href="#i-mail"/></svg> Gmail Sign-In</button>`);
-    }
-    if (!connected.length) {
-      pills.push(`<button type="button" class="ql-setup-btn" id="quickHarnessBtn"><svg class="ico"><use href="#i-key"/></svg> AI Browser Sign-In</button>`);
-    }
-    pills.push(`<button type="button" class="ql-setup-btn" id="quickGhHubBtn"><svg class="ico"><use href="#i-github"/></svg> GitHub &amp; Env</button>`);
-    box.hidden = connected.length > 0 && gmail.connected;
-    box.innerHTML = pills.join('');
-    $('#quickGmailBtn')?.addEventListener('click', () => window.PDLGmail?.connect?.());
-    $('#quickHarnessBtn')?.addEventListener('click', () => window.QLHarnesses?.openHarnessesSheet?.());
-    $('#quickGhHubBtn')?.addEventListener('click', () => window.QLHarnesses?.openGitHubHub?.());
+    box.hidden = true;
+    box.innerHTML = '';
   }
 
   function renderThread() {
@@ -1108,10 +1121,18 @@
     if (btn) {
       btn.dataset.mode = runtime.busy ? 'stop' : 'send';
       btn.setAttribute('aria-label', runtime.busy ? 'Stop generating' : 'Send message');
-      btn.innerHTML = `<svg class="ico"><use href="#i-${runtime.busy ? 'stop' : 'play'}"/></svg>`;
+      btn.innerHTML = `<svg class="ico"><use href="#i-${runtime.busy ? 'stop' : 'arrow-up'}"/></svg>`;
     }
     if (input) {
-      input.placeholder = runtime.busy ? 'Generating… tap stop to interrupt' : 'Message Quantum AI…';
+      let saved = null;
+      try { saved = window.PDLProviders?.getChatModel?.() || null; } catch { saved = null; }
+      input.placeholder = composerPlaceholder(saved);
+    }
+    const titleEl = $('#topbarChatTitle');
+    if (titleEl) {
+      const session = active();
+      const raw = session?.title ? String(session.title).trim() : '';
+      titleEl.textContent = (!raw || raw.toLowerCase() === 'new chat') ? 'New Chat' : raw;
     }
     $('#aiChatWrap')?.classList.toggle('is-busy', runtime.busy);
   }
@@ -1119,7 +1140,7 @@
   function renderContextChip() {
     const name = projectName();
     const topLabel = $('#aiTopProjectLabel');
-    if (topLabel) topLabel.textContent = name || 'Select project';
+    if (topLabel) topLabel.textContent = name || 'projects';
     const chip = $('#aiCtxBtn');
     if (!chip) return;
     const on = runtime.prefs.useContext && !!runtime.projectId;
@@ -1373,6 +1394,11 @@
     }
 
     const session = currentSession();
+    if (target?.providerId) {
+      session.providerId = target.providerId;
+      const agentId = window.QLAgentIcons?.resolveId?.(target.providerId);
+      if (agentId) session.agentId = agentId;
+    }
     const vision = providerSupportsVision(target.providerId);
     if (appendUser) {
       const attachments = Array.isArray(runtime.attachments) ? runtime.attachments.slice() : [];
@@ -1732,6 +1758,16 @@
       || meta?.models?.[0]?.id
       || 'default';
     try { window.PDLProviders?.saveChatModel?.(def.providerId, model); } catch { /* ignore */ }
+    const session = active();
+    if (session) {
+      session.agentId = def.id;
+      session.providerId = def.providerId;
+      saveSessions();
+    }
+    const input = $('#aiChatInput');
+    if (input && !runtime.busy) input.placeholder = `Reply to ${model}...`;
+    const composerModelText = $('#aiComposerModelText');
+    if (composerModelText) composerModelText.textContent = model;
     toast(`${def.name} · ${model}`);
     render();
   }
@@ -2033,13 +2069,45 @@
     };
   }
 
+  function sessionMatchesFilter(session, filterId) {
+    if (!filterId || filterId === 'all') return true;
+    const def = AGENT_CHIPS.find((item) => item.id === filterId);
+    if (!def) return true;
+    if (session.agentId === filterId || session.providerId === def.providerId) return true;
+    const messages = Array.isArray(session.messages) ? session.messages : [];
+    return messages.some((m) => {
+      if (!m || !m.provider) return false;
+      if (m.provider === def.providerId) return true;
+      return window.QLAgentIcons?.resolveId?.(m.provider) === filterId;
+    });
+  }
+
   function renderDrawer() {
+    const filterWrap = $('#drawerAgentFilter');
+    if (filterWrap) {
+      const current = runtime.drawerAgentFilter || 'all';
+      const tabs = [
+        `<button type="button" class="drawer-filter-tab${current === 'all' ? ' is-active' : ''}" data-drawer-filter="all" role="tab" aria-selected="${current === 'all'}">All</button>`,
+        ...AGENT_CHIPS.map((def) => {
+          const status = agentChipStatus(def);
+          const selected = current === def.id;
+          const iconHtml = window.QLAgentIcons?.circleHtml?.(def.id, { size: 'xs', status, active: selected, showDot: true })
+            || `<span class="drawer-filter-fallback">${esc(def.name.slice(0, 1))}</span>`;
+          return `<button type="button" class="drawer-filter-tab is-icon${selected ? ' is-active' : ''}" data-drawer-filter="${esc(def.id)}" data-status="${esc(status)}" role="tab" aria-selected="${selected}" title="${esc(def.name)}">${iconHtml}</button>`;
+        })
+      ];
+      filterWrap.innerHTML = tabs.join('');
+    }
+
     const list = $('#drawerChatList');
     if (list) {
-      if (!runtime.sessions.length) {
-        list.innerHTML = '<div class="drawer-empty">No past chats yet.</div>';
+      const filterId = runtime.drawerAgentFilter || 'all';
+      const filtered = runtime.sessions.filter((session) => sessionMatchesFilter(session, filterId));
+      if (!filtered.length) {
+        const def = AGENT_CHIPS.find((item) => item.id === filterId);
+        list.innerHTML = `<div class="drawer-empty">${def ? `No ${esc(def.name)} chats yet.` : 'No past chats yet.'}</div>`;
       } else {
-        list.innerHTML = runtime.sessions.map((session) => `
+        list.innerHTML = filtered.map((session) => `
           <div class="session-row${session.id === runtime.activeId ? ' is-active' : ''}" data-session="${esc(session.id)}">
             <button type="button" class="session-open" data-open-session="${esc(session.id)}">
               <strong>${esc(session.title || 'New chat')}</strong>
@@ -2052,6 +2120,8 @@
           </div>`).join('');
       }
     }
+
+    try { window.QLAccounts?.renderDockAvatars?.(); } catch { /* ignore */ }
 
     const gmail = window.PDLGmail?.getAccount?.() || { connected: false };
     const gmailBtn = $('#drawerGmailBtn');
@@ -2272,6 +2342,12 @@
     });
     $('#chatDrawerWrap')?.addEventListener('click', (event) => {
       if (event.target.closest('[data-close-drawer]')) { closeDrawer(); return; }
+      const filterTab = event.target.closest('[data-drawer-filter]');
+      if (filterTab) {
+        runtime.drawerAgentFilter = filterTab.dataset.drawerFilter || 'all';
+        renderDrawer();
+        return;
+      }
       const navItem = event.target.closest('[data-drawer-nav]');
       if (navItem) {
         const dest = navItem.dataset.drawerNav;

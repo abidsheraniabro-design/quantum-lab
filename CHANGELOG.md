@@ -1,5 +1,20 @@
 # Changelog
 
+## [1.6.3] — 2026-12-25
+
+### Added
+- **Circular agent SVG icons** (`web/agent-icons.js`): original geometric SVG glyphs inside soft pastel/gradient circular backgrounds (`Antigravity` rainbow A, `Claude` orange starburst, `OpenCode` black square, `Codex` purple cloud/code, `DeepSeek` blue whale) with synced status dots (green ready, purple auth-needed, grey missing) and green active selection ring.
+- **Wired icons & switching**: wired the 5 circular icons into the AI Chat agent row, Accounts Sheet cards, Sessions drawer filter tabs (`#drawerAgentFilter`), and per-agent Settings rows (`web/settings.js`). Clicking an icon switches the active model via `PDLProviders.saveChatModel` (or routes to sign-in/install), updates the composer placeholder (`Reply to <model>...`), and updates the composer model pill (`✦ <model-id> ⌄`).
+- **Drawer-bottom Accounts trigger**: moved the stacked-avatars Accounts Sheet trigger out of the bottom dock (`nav.tabbar`) and pinned it at the bottom of the Sessions/History drawer (`#drawerAccountsBtn`, independent of drawer chat history scroll), keeping the header and Profile triggers intact.
+- **Mobile keyboard dock hide**: `web/app.js` and `web/styles.css` toggle `body.keyboard-open` on `visualViewport` shrink and text-input `focusin`/`focusout` fallback to hide `.tabbar` and `.term-chips` while typing and restore them on blur/close.
+
+### Changed
+- **Clean AntiGem-style Chat layout**: streamlined the chat top bar (`hamburger | "New Chat" | project pill | Accounts | "+"`), empty state (robot mascot + `"How can I help you today?"` + `"Ask a question, brainstorm ideas, or start coding"`), 5-icon agent row, 4 control pills (`Build`, `Allow all` orange warning style, `Effort · Default`, `Thinking` green active), and rounded composer (`↑` send / `■` stop), hiding redundant chat top/model bars.
+- Version bumped to `1.6.3` across `package.json`, `android/app/build.gradle`, `AppUpdater.java`, `web/app.js`, `web/settings.js`, `web/sw.js`, `web/updater.js`, `web/index.html` and tests; service-worker cache is `ql-shell-v1.6.3` and includes `agent-icons.js`.
+
+### Not verified
+- Real Android device keyboard hide/restore behavior (`adjustResize` / third-party IME timing) and real-device visual icon rendering on the launcher/UI are not tested in CI.
+
 ## [1.6.2] — 2026-12-24
 
 ### Added

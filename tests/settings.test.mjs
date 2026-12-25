@@ -139,12 +139,12 @@ test('Google login uses the supported Gemini CLI browser flow', () => {
 
 test('updates notify old installed versions', () => {
   const app = text('web/app.js');
-  assert.match(app, /const APP_VERSION = '1\.6\.2'/);
+  assert.match(app, /const APP_VERSION = '1\.6\.3'/);
   assert.match(app, /localStorage\.getItem\(APP_VERSION_KEY\)/);
   assert.match(app, /notifyAppUpdate/);
   assert.match(app, /serviceWorker\.register\('\.\/sw\.js'\)\.then\(watchServiceWorker\)/);
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.6\.2/);
+  assert.match(sw, /ql-shell-v1\.6\.3/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   assert.match(activity, /public boolean notifyAppUpdate\(/);
   assert.match(activity, /NotificationChannel/);
@@ -152,12 +152,21 @@ test('updates notify old installed versions', () => {
 
 test('service worker and version stay in sync', () => {
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.6\.2/);
+  assert.match(sw, /ql-shell-v1\.6\.3/);
   assert.match(sw, /\.\/settings\.js/);
 
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.6.2');
+  assert.equal(pkg.version, '1.6.3');
   const gradle = text('android/app/build.gradle');
-  assert.match(gradle, /versionName '1\.6\.2'/);
+  assert.match(gradle, /versionName '1\.6\.3'/);
   assert.match(pkg.scripts.test, /settings\.test\.mjs/);
+});
+
+test('per-agent settings rows render all 5 circular SVG icons', () => {
+  const settings = text('web/settings.js');
+  assert.match(settings, /function agentRowIcon/);
+  assert.match(settings, /QLAgentIcons\?\.resolveId/);
+  for (const id of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(settings, new RegExp(`id: '${id}'`), `settings registers ${id} row`);
+  }
 });

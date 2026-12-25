@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.6.2';
+  const APP_VERSION = '1.6.3';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
@@ -970,8 +970,26 @@
 
   /* ---------------- visual viewport / keyboard inset ---------------- */
 
-  let keyboardInset = 0;
+  let keyboardInset = -1;
+  let baselineHeight = 0;
+  let lastViewportHeight = 0;
+  let lastViewportWidth = 0;
+  let inputFocused = false;
+  let keyboardDismissed = false;
+  let blurTimer = 0;
   let viewportRaf = 0;
+
+  function isKeyboardInput(el) {
+    if (!el || el.nodeType !== 1) return false;
+    if (el.readOnly || el.disabled) return false;
+    const tag = String(el.tagName || '').toUpperCase();
+    if (tag === 'TEXTAREA') return true;
+    if (tag === 'INPUT') {
+      const type = String(el.type || 'text').toLowerCase();
+      return !['button', 'checkbox', 'color', 'file', 'hidden', 'image', 'radio', 'range', 'reset', 'submit'].includes(type);
+    }
+    return !!el.isContentEditable;
+  }
 
   function applyViewportInset() {
     viewportRaf = 0;
@@ -981,28 +999,84 @@
       const occlusion = window.innerHeight - (vv.height + (vv.offsetTop || 0));
       if (occlusion > 1) inset = Math.round(occlusion);
     }
+    const width = typeof window.innerWidth === 'number' ? window.innerWidth : 0;
+    const currentHeight = Math.round(
+      (vv && typeof vv.height === 'number' ? vv.height : 0) || (typeof window.innerHeight === 'number' ? window.innerHeight : 0)
+    );
+    if (lastViewportWidth && Math.abs(width - lastViewportWidth) > 40) {
+      baselineHeight = currentHeight;
+      keyboardDismissed = false;
+    }
+    lastViewportWidth = width;
+    if (currentHeight > baselineHeight && !inputFocused) {
+      baselineHeight = currentHeight;
+    } else if (!baselineHeight && currentHeight > 0) {
+      baselineHeight = currentHeight;
+    }
+    if (lastViewportHeight > 0 && currentHeight - lastViewportHeight > 100) {
+      keyboardDismissed = true;
+    }
+    lastViewportHeight = currentHeight;
+
+    const shrink = baselineHeight > 0 && currentHeight > 0 ? Math.max(0, baselineHeight - currentHeight) : 0;
+    const keyboardOpen = inset > 0 || shrink > 110 || (inputFocused && !keyboardDismissed);
+
     if (inset !== keyboardInset) {
       keyboardInset = inset;
       document.documentElement.style.setProperty('--keyboard-inset', `${inset}px`);
-      document.body.classList.toggle('keyboard-open', inset > 0);
+    }
+    document.body.classList.toggle('keyboard-open', inset > 0);
+    if (keyboardOpen) {
+      document.body.classList.add('keyboard-open');
     }
     window.PDLChat?.anchorViewport?.();
   }
 
   function syncViewportInset() {
     if (viewportRaf) return;
-    viewportRaf = requestAnimationFrame(applyViewportInset);
+    if (typeof requestAnimationFrame === 'function') {
+      let ran = false;
+      viewportRaf = requestAnimationFrame(() => {
+        ran = true;
+        applyViewportInset();
+      });
+      if (ran) viewportRaf = 0;
+    } else {
+      applyViewportInset();
+    }
   }
 
   function installViewportInsetSync() {
-    syncViewportInset();
+    applyViewportInset();
     window.addEventListener('resize', syncViewportInset, { passive: true });
     window.addEventListener('orientationchange', () => setTimeout(syncViewportInset, 220));
     if (window.visualViewport && typeof window.visualViewport.addEventListener === 'function') {
       window.visualViewport.addEventListener('resize', syncViewportInset, { passive: true });
       window.visualViewport.addEventListener('scroll', syncViewportInset, { passive: true });
     }
+    document.addEventListener('focusin', (event) => {
+      if (!isKeyboardInput(event.target)) return;
+      clearTimeout(blurTimer);
+      inputFocused = true;
+      keyboardDismissed = false;
+      applyViewportInset();
+    });
+    document.addEventListener('pointerdown', (event) => {
+      if (isKeyboardInput(event.target)) {
+        keyboardDismissed = false;
+      }
+    }, { passive: true });
+    document.addEventListener('focusout', () => {
+      clearTimeout(blurTimer);
+      blurTimer = setTimeout(() => {
+        inputFocused = isKeyboardInput(document.activeElement);
+        if (!inputFocused) keyboardDismissed = false;
+        applyViewportInset();
+      }, 90);
+    });
   }
+
+  window.PDLShell.syncViewportInset = applyViewportInset;
 
   function boot() {
     const settings = window.PDLVault.loadSettings();

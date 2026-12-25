@@ -40,7 +40,8 @@ function bootAccounts({
     ['sheetWrap', makeElement('sheetWrap')],
     ['sheetTitle', makeElement('sheetTitle')],
     ['sheetBody', makeElement('sheetBody')],
-    ['dockAccountAvatars', makeElement('dockAccountAvatars')],
+    ['drawerAccountAvatars', makeElement('drawerAccountAvatars')],
+    ['drawerAccountsSub', makeElement('drawerAccountsSub')],
     ['profileAccountAvatars', makeElement('profileAccountAvatars')]
   ]);
   elements.get('sheetWrap').hidden = true;
@@ -138,8 +139,9 @@ function bootAccounts({
   context.window = context;
 
   vm.createContext(context);
+  vm.runInContext(read('web/agent-icons.js'), context, { filename: 'web/agent-icons.js' });
   vm.runInContext(read('web/accounts.js'), context, { filename: 'web/accounts.js' });
-  return { context, accounts: context.QLAccounts, elements, calls, env, providerStates, discovered };
+  return { context, accounts: context.QLAccounts, elements, calls, env, providerStates, discovered, docListeners };
 }
 
 test('accounts sheet renders ready, auth_required, not_installed, version chips and omits fake quota', () => {
@@ -310,15 +312,19 @@ test('opening sheet triggers non-blocking discovery refresh and handles unavaila
   assert.equal(noNative.elements.get('sheetTitle').textContent, 'Accounts');
 });
 
-test('dock stacked avatars, CSS ellipsis rule, Android discovery wiring, and version 1.6.2 are wired', () => {
+test('5 agent SVG icons render in accounts sheet & drawer-bottom trigger opens sheet (no bottom-dock accounts)', () => {
   const html = read('web/index.html');
-  assert.match(html, /id="dockAccountsBtn"[^>]*data-open-accounts/);
-  assert.match(html, /id="dockAccountAvatars"/);
+  const tabbar = html.slice(html.indexOf('<nav class="tabbar"'), html.indexOf('</nav>', html.indexOf('<nav class="tabbar"')));
+  assert.doesNotMatch(tabbar, /dockAccountsBtn|dockAccountAvatars|data-open-accounts/);
   assert.match(html, /id="topAccountsBtn"[^>]*data-open-accounts/);
   assert.match(html, /id="profileAccountAvatars"/);
+  assert.match(html, /id="drawerAccountsBtn"[^>]*data-open-accounts/);
+  assert.match(html, /id="drawerAccountAvatars"/);
+  assert.match(html, /src="\.\/agent-icons\.js"/);
   assert.match(html, /src="\.\/accounts\.js"/);
 
   const sw = read('web/sw.js');
+  assert.match(sw, /\.\/agent-icons\.js/);
   assert.match(sw, /\.\/accounts\.js/);
 
   const css = read('web/styles.css');
@@ -338,4 +344,29 @@ test('dock stacked avatars, CSS ellipsis rule, Android discovery wiring, and ver
 
   const linuxManagerJava = read('android/app/src/main/java/com/pocketdevlab/app/linux/LinuxManager.java');
   assert.match(linuxManagerJava, /json\.put\("cliAccounts",\s*collectCliAccounts\(rootfs\)\)/);
+
+  const ui = bootAccounts({
+    env: { available: true, linuxInstalled: true, agyCli: true, agyAuthed: true },
+    providerStates: {
+      'agy-cli': { id: 'agy-cli', connected: true },
+      deepseek: { id: 'deepseek', connected: true }
+    }
+  });
+  const sheetHtml = ui.accounts.renderSheetHtml();
+  for (const canonical of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(sheetHtml, new RegExp(`data-agent-svg="${canonical}"`), `accounts sheet renders ${canonical} icon`);
+  }
+  ui.accounts.renderDockAvatars();
+  const drawerHtml = ui.elements.get('drawerAccountAvatars').innerHTML;
+  for (const canonical of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(drawerHtml, new RegExp(`data-agent-svg="${canonical}"`), `drawer bottom avatars render ${canonical} icon`);
+  }
+  assert.equal(ui.elements.get('drawerAccountsSub').textContent, '2 of 5 ready');
+
+  // Clicking the drawer-bottom trigger opens the Accounts Sheet.
+  const clickHandlers = ui.docListeners.get('click') || [];
+  assert.ok(clickHandlers.length >= 1);
+  clickHandlers[0]({ target: { closest: (sel) => (sel === '[data-open-accounts]' ? { id: 'drawerAccountsBtn' } : null) } });
+  assert.equal(ui.elements.get('sheetWrap').hidden, false);
+  assert.equal(ui.elements.get('sheetTitle').textContent, 'Accounts');
 });

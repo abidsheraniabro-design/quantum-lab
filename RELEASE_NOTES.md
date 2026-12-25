@@ -1,5 +1,19 @@
 # Release notes
 
+## [1.6.3] — 2026-12-25
+
+### Added
+- 5 circular agent SVG icons (`Antigravity`, `Claude`, `OpenCode`, `Codex`, `DeepSeek`) with soft pastel/gradient backgrounds, synced status dots (green/purple/grey), and green active ring, wired into the chat row, Accounts Sheet cards, Sessions drawer filter tabs, and per-agent Settings rows.
+- Clean AntiGem-style chat layout: streamlined top bar (`New Chat` + `projects ▾` pill + `+`), robot mascot empty state (`How can I help you today?`), 5-icon row, 4 control pills, and rounded composer (`Reply to <model>...`, `✦ <model-id> ⌄`, `↑`/`■`).
+- Accounts trigger pinned at the bottom of the Sessions/History drawer; bottom-dock Accounts slot removed.
+- Mobile keyboard-open handling (`body.keyboard-open`) hiding the bottom dock and terminal toolbar while typing and restoring on blur/close.
+
+### Changed
+- Version bumped to 1.6.3 across app, Android, service worker (`ql-shell-v1.6.3` including `agent-icons.js`), docs and tests.
+
+### Not verified
+- Real-device keyboard hide/restore and real-device icon rendering on launcher/UI remain untested on physical hardware.
+
 ## [1.6.2] — 2026-12-24
 
 ### Added

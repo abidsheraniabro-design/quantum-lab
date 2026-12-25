@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.6.2';
+  const APP_VERSION = '1.6.3';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -280,10 +280,31 @@
     </label>`;
   }
 
+  function agentRowIcon(id, status = '') {
+    const resolved = window.QLAgentIcons?.resolveId?.(id);
+    if (!resolved) return '';
+    return window.QLAgentIcons.circleHtml(resolved, { size: 'sm', status, showDot: !!status });
+  }
+
+  function agentSectionStatus(sectionId) {
+    const resolved = window.QLAgentIcons?.resolveId?.(sectionId);
+    if (!resolved) return '';
+    const map = { antigravity: 'agy-cli', claude: 'claude-cli', opencode: 'opencode-cli', codex: 'codex-cli', deepseek: 'deepseek' };
+    const pid = map[resolved];
+    try {
+      const states = window.QLHarnesses?.getHarnessStates?.() || [];
+      const h = states.find((item) => item.id === pid);
+      if (h) return h.state === 'ready' ? 'ready' : h.state === 'signed-out' ? 'auth' : 'missing';
+    } catch { /* ignore */ }
+    const ps = providerStatus(pid);
+    return ps.connected ? 'ready' : 'auth';
+  }
+
   function navRow(section) {
     const value = typeof section.badge === 'function' ? section.badge() : (section.badge || '');
+    const agentCircle = agentRowIcon(section.id, agentSectionStatus(section.id));
     return `<button type="button" class="settings-row" data-set-section="${esc(section.id)}">
-      <span class="set-ico">${icon(section.icon)}</span>
+      <span class="set-ico${agentCircle ? ' set-ico-agent' : ''}">${agentCircle || icon(section.icon)}</span>
       <span class="settings-row-main"><strong>${esc(section.title)}</strong><small>${esc(section.subtitle)}</small></span>
       ${value ? badge(value) : ''}
       ${icon('chevron', 'set-chev')}
@@ -1038,14 +1059,19 @@
     const statusClass = (state) => state === 'ready' ? 'ok' : state === 'installing' ? 'busy' : 'bad';
     return `
       <p class="set-lede">Install and sign in to coding CLIs inside the on-device Ubuntu environment. The app runs the official installer and browser login for you.</p>
-      ${card('Agent CLIs', (rows.map((r) => `
+      ${card('Agent CLIs', (rows.map((r) => {
+        const dotStatus = r.state === 'ready' ? 'ready' : r.state === 'signed-out' ? 'auth' : 'missing';
+        const av = agentRowIcon(r.id, dotStatus);
+        return `
         <div class="set-list-item">
+          ${av ? `<span class="set-agent-av">${av}</span>` : ''}
           <span class="settings-row-main">
             <strong>${esc(r.name)}</strong>
             <small><span class="status ${statusClass(r.state)}"><span class="dot"></span><span>${esc(label[r.state] || r.state)}</span></span></small>
           </span>
           <button type="button" class="btn ghost sm" data-set-action="open-harnesses">${r.state === 'ready' ? 'Manage' : 'Set up'}</button>
-        </div>`).join('') || '<p class="set-hint">Open AI Logins &amp; Browser Auth to set up CLIs.</p>') + `<div class="set-actions" style="margin-top:10px"><button type="button" class="btn primary sm" data-set-action="open-accounts">Open Accounts sheet</button></div>`)}
+        </div>`;
+      }).join('') || '<p class="set-hint">Open AI Logins &amp; Browser Auth to set up CLIs.</p>') + `<div class="set-actions" style="margin-top:10px"><button type="button" class="btn primary sm" data-set-action="open-accounts">Open Accounts sheet</button></div>`)}
       ${note('Install runs the official package or installer inside PRoot; Sign in opens the CLI browser login and flips the state to Ready automatically. Raw spawn errors are never shown.')}
     `;
   }
@@ -1089,8 +1115,10 @@
       const connected = !!st?.connected;
       const enabled = window.PDLProviders?.isEnabled?.(p.id) !== false;
       const model = chatModel && chatModel.providerId === p.id ? chatModel.model : '';
+      const av = agentRowIcon(p.id, connected ? 'ready' : 'auth');
       return `
         <div class="set-list-item">
+          ${av ? `<span class="set-agent-av">${av}</span>` : ''}
           <span class="settings-row-main">
             <strong>${esc(p.name)}</strong>
             <small>${connected ? 'Signed in' : 'Signed out'} · ${enabled ? 'On' : 'Off'}${model ? ` · ${esc(model)}` : ''}</small>
@@ -1331,6 +1359,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.6.3', 'IMPROVED', 'Clean AntiGem-style Chat UI, agent icons & mobile dock fixes', 'Added 5 circular agent SVG icons (Antigravity, Claude, OpenCode, Codex, DeepSeek) with synced status dots across chat, drawer filters, Accounts sheet and settings; streamlined the chat top bar, empty state and composer; moved the Accounts trigger to the bottom of the Sessions drawer; and hid the bottom dock and terminal toolbar while the mobile keyboard is open.'],
       ['1.6.2', 'NEW', 'Unified Accounts sheet & dock avatars', 'Added the AntiGem-style Accounts bottom sheet showing real per-CLI status, discovered CLI versions, optional real account/plan details, Sign in / Sign out / Settings actions, and stacked circular account avatars in the bottom dock and header.'],
       ['1.6.1', 'NEW', 'Context Memory, usage bar & working strip', 'Added collapsible Context Memory summary cards, automatic older-turn compression near context limits, per-message token/usage bars, and live working status strip with Stop control.'],
       ['1.5.7', 'FIX', 'Auto-switch to a working model', 'When a saved model id is retired (for example an old OpenRouter free slug), provider tests and chat requests now fetch the live model list, retry with a working chat model automatically, and save it for future messages. Errors about auth, quota or rate limits are never auto-switched.'],
@@ -1429,6 +1458,8 @@
     { id: 'claude-page', title: 'Claude · Permissions', subtitle: 'Rules, plugins and stored instructions', icon: 'shield', group: 'Agents & models', render: () => engineSection({ title: 'Claude Code', lede: 'Permission rules and memory shared by the Claude route.', providerId: 'claude-cli', harness: false, memory: true }), badge: () => 'Shared policy' },
     { id: 'opencode', title: 'OpenCode', subtitle: 'Server, providers and approvals', icon: 'terminal', group: 'Agents & models', render: () => engineSection({ title: 'OpenCode', lede: 'OpenCode provider and OpenAI-compatible endpoints, including local Ollama/LM Studio.', providerId: 'opencode', cliProviderId: 'opencode-cli', harness: true }), badge: () => providerStatus('opencode').connected ? 'Connected' : 'Not connected' },
     { id: 'opencode-page', title: 'OpenCode · Endpoints', subtitle: 'Custom OpenAI-compatible APIs', icon: 'globe', group: 'Agents & models', render: () => engineSection({ title: 'OpenCode', lede: 'Add any OpenAI- or Anthropic-compatible endpoint as a custom provider.', providerId: 'custom-openai', harness: false }), badge: () => providerStatus('custom-openai').connected ? 'Connected' : 'Not connected' },
+    { id: 'codex', title: 'Codex', subtitle: 'OpenAI Codex CLI & browser OAuth', icon: 'code', group: 'Agents & models', render: () => engineSection({ title: 'Codex', lede: 'Configure the OpenAI Codex CLI route inside the on-device Ubuntu environment.', providerId: 'codex-cli', harness: true }), badge: () => providerStatus('codex-cli').connected ? 'Connected' : 'Not connected' },
+    { id: 'deepseek', title: 'DeepSeek', subtitle: 'API key, models & reasoning', icon: 'cloud', group: 'Agents & models', render: () => engineSection({ title: 'DeepSeek', lede: 'Configure the DeepSeek API provider route and model.', providerId: 'deepseek', harness: false }), badge: () => providerStatus('deepseek').connected ? 'Connected' : 'Not connected' },
 
     { id: 'plugins', title: 'Custom Plugins', subtitle: 'Install and manage plugins and skills', icon: 'layers', group: 'Tools & runtime', render: sectionPlugins, badge: () => { try { const st = window.PDLMarketplace.loadState(); return `${Object.values(st.plugins || {}).filter((p) => p.installed).length} installed`; } catch { return '0 installed'; } } },
     { id: 'slash', title: 'Slash Commands', subtitle: 'Your own / commands and what they expand to', icon: 'code', group: 'Tools & runtime', render: sectionSlash, badge: () => `${prefs.slashCommands.length} custom` },
@@ -1456,7 +1487,7 @@
   const GROUPS = [
     ['Experience', ['themes', 'appearance']],
     ['Connectivity', ['servers', 'proxy', 'mcp', 'github', 'adb', 'android-automation']],
-    ['Agents & models', ['agents', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page']],
+    ['Agents & models', ['agents', 'agent-clis', 'memory', 'model-accounts', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page', 'codex', 'deepseek']],
     ['Tools & runtime', ['plugins', 'slash', 'skills', 'terminal', 'commands', 'diagnostics']],
     ['Data & privacy', ['backups', 'data-protection', 'opencode-config']],
     ['Assistant', ['jarvis']],

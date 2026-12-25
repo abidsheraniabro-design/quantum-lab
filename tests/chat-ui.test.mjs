@@ -134,7 +134,7 @@ function bootChatUi({
     'aiCtxBtn', 'aiCtxLabel', 'aiChatLog', 'aiChatScroll', 'aiChatWrap', 'aiNewChat', 'topNewChatBtn',
     'menuDrawerBtn', 'drawerNewChatBtn', 'drawerClearChatsBtn', 'drawerGmailBtn', 'chatDrawerWrap',
     'aiSessionsBtn', 'aiUsagePill', 'aiConnBadge', 'aiEmpty', 'aiQuickSetup',
-    'aiThreadFooter', 'aiContextMemoryCard', 'aiWorkingStrip'
+    'aiThreadFooter', 'aiContextMemoryCard', 'aiWorkingStrip', 'drawerAgentFilter', 'drawerChatList', 'topbarChatTitle'
   ];
   for (const id of ids) elements.set(id, makeElement(id));
 
@@ -252,6 +252,7 @@ function bootChatUi({
   };
 
   vm.createContext(context);
+  vm.runInContext(read('web/agent-icons.js'), context, { filename: 'web/agent-icons.js' });
   vm.runInContext(read('web/chat.js'), context, { filename: 'web/chat.js' });
   context.PDLChat.mount();
   context.PDLChat.render();
@@ -956,7 +957,7 @@ test('working strip updates elapsed time, tool/thought counters and last action;
   assert.equal(strip.hidden, true);
   assert.equal(strip.innerHTML, '');
   assert.equal(sendBtn.dataset.mode, 'send');
-  assert.match(sendBtn.innerHTML, /#i-play/);
+  assert.match(sendBtn.innerHTML, /#i-arrow-up/);
   assert.equal(ui.context.PDLChat.workingState().busy, false);
 });
 
@@ -1032,7 +1033,7 @@ function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
     crypto: globalThis.crypto,
     document: doc,
     localStorage: createStorage(),
-    navigator: { userAgent: 'QuantumLab/1.6.2', language: 'en-US', onLine: true },
+    navigator: { userAgent: 'QuantumLab/1.6.3', language: 'en-US', onLine: true },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     getComputedStyle: () => ({}),
     requestAnimationFrame: () => 0,
@@ -1059,6 +1060,95 @@ function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
   context.PDLNative = native;
   if (shell) context.PDLShell = shell;
   vm.createContext(context);
+  vm.runInContext(read('web/agent-icons.js'), context, { filename: 'web/agent-icons.js' });
   vm.runInContext(read('web/settings.js'), context, { filename: 'web/settings.js' });
   return { context, PDLSettings: context.PDLSettings, shellCalls, flush };
 }
+
+test('clean chat layout, 5 circular SVG icons, model switching placeholder/pill, and drawer session filter tabs work', async () => {
+  const html = read('web/index.html');
+  assert.match(html, /How can I help you today\?/);
+  assert.match(html, /Ask a question, brainstorm ideas, or start coding/);
+  assert.match(html, /ql-empty-robot/);
+  assert.match(html, /id="topbarChatTitle"[^>]*>New Chat</);
+  assert.match(html, /id="aiTopProjectLabel"[^>]*>projects</);
+  assert.match(html, /id="drawerAgentFilter"/);
+  for (const canonical of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(html, new RegExp(`data-agent-svg="${canonical}"`), `index.html renders ${canonical} SVG`);
+  }
+
+  let activeTarget = { providerId: 'gemini', model: 'gemini-3.6-flash' };
+  const ui = bootChatUi({
+    target: activeTarget,
+    env: { available: true, linuxInstalled: true, agyCli: true, agyAuthed: true, claudeCli: true, claudeAuthed: false, opencodeCli: true, opencodeAuthed: true, codexCli: false },
+    states: {
+      'agy-cli': { connected: true, models: [{ id: 'default' }] },
+      deepseek: { connected: true, customModel: 'deepseek-v4.1-flash-1017', models: [{ id: 'deepseek-v4.1-flash-1017' }] }
+    }
+  });
+  ui.context.PDLProviders.resolveChatTarget = async () => activeTarget;
+  const origSave = ui.context.PDLProviders.saveChatModel;
+  ui.context.PDLProviders.saveChatModel = (pid, m) => {
+    activeTarget = { providerId: pid, model: m };
+    origSave(pid, m);
+  };
+
+  // All 5 icons render in chat chips and drawer filter tabs.
+  ui.context.PDLChat.render();
+  await flush(5);
+  const chipHtml = ui.chips.map((c) => c.innerHTML).join('\n');
+  const drawerFilterHtml = ui.elements.get('drawerAgentFilter').innerHTML;
+  for (const canonical of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(chipHtml, new RegExp(`data-agent-svg="${canonical}"`));
+    assert.match(drawerFilterHtml, new RegExp(`data-agent-svg="${canonical}"`));
+  }
+
+  // Clicking DeepSeek switches active model + updates placeholder & composer model pill.
+  const deepseekChip = ui.chips.find((c) => c.dataset.agentChip === 'deepseek');
+  deepseekChip.click();
+  await flush(5);
+  assert.deepEqual(ui.saveModelCalls.at(-1), ['deepseek', 'deepseek-v4.1-flash-1017']);
+  assert.equal(deepseekChip.getAttribute('aria-selected'), 'true');
+  assert.ok(deepseekChip.classList.contains('is-active'));
+  assert.equal(ui.elements.get('aiChatInput').placeholder, 'Reply to deepseek-v4.1-flash-1017...');
+  assert.equal(ui.elements.get('aiComposerModelText').textContent, 'deepseek-v4.1-flash-1017');
+
+  // Drawer session filter tabs filter sessions by agent.
+  const sessions = ui.context.PDLChat.sessions();
+  sessions[0].title = 'DeepSeek thread';
+  sessions[0].agentId = 'deepseek';
+  sessions[0].providerId = 'deepseek';
+  ui.context.PDLChat.newChat();
+  const s2 = ui.context.PDLChat.sessions()[0];
+  s2.title = 'Claude thread';
+  s2.agentId = 'claude';
+  s2.providerId = 'claude-cli';
+  const drawerWrap = ui.elements.get('chatDrawerWrap');
+  const drawerClick = drawerWrap._listeners.get('click') || [];
+  assert.ok(drawerClick.length >= 1);
+  drawerClick[0]({ target: { closest: (sel) => (sel === '[data-drawer-filter]' ? { dataset: { drawerFilter: 'deepseek' } } : null) } });
+  const filteredList = ui.elements.get('drawerChatList').innerHTML;
+  assert.match(filteredList, /DeepSeek thread/);
+  assert.doesNotMatch(filteredList, /Claude thread/);
+
+  // Per-agent settings rows render all 5 circular SVG icons.
+  const settingsUi = bootSettings();
+  const bodyEl = settingsUi.context.document.createElement('div');
+  settingsUi.context.document.body.appendChild = () => {};
+  settingsUi.context.document.getElementById = () => null;
+  let capturedHtml = '';
+  settingsUi.context.document.createElement = () => {
+    const node = makeElement('div');
+    node.querySelector = (sel) => {
+      if (sel === '#settingsBody') return { set innerHTML(v) { capturedHtml = v; }, get innerHTML() { return capturedHtml; }, querySelectorAll: () => [], querySelector: () => null };
+      if (sel === '.settings-scroll') return { scrollTop: 0 };
+      if (sel === '#settingsTitle' || sel === '#settingsSubtitle' || sel === '#settingsBackBtn') return makeElement(sel);
+      return makeElement(sel);
+    };
+    return node;
+  };
+  settingsUi.PDLSettings.open('main');
+  for (const canonical of ['antigravity', 'claude', 'opencode', 'codex', 'deepseek']) {
+    assert.match(capturedHtml, new RegExp(`data-agent-svg="${canonical}"`), `settings main rows render ${canonical} icon`);
+  }
+});

@@ -110,14 +110,14 @@ test('web/terminal.js refits on visualViewport resize (mobile keyboard)', () => 
   includes(terminal, "window.addEventListener('resize', () => fitNow())");
 });
 
-test('version strings are 1.6.2', () => {
+test('version strings are 1.6.3', () => {
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.6.2');
-  includes(text('android/app/build.gradle'), "versionName '1.6.2'");
-  includes(text('web/app.js'), "const APP_VERSION = '1.6.2'");
-  includes(text('web/settings.js'), "const APP_VERSION = '1.6.2'");
-  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.6.2'");
-  includes(text('web/index.html'), 'v1.6.2');
+  assert.equal(pkg.version, '1.6.3');
+  includes(text('android/app/build.gradle'), "versionName '1.6.3'");
+  includes(text('web/app.js'), "const APP_VERSION = '1.6.3'");
+  includes(text('web/settings.js'), "const APP_VERSION = '1.6.3'");
+  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.6.3'");
+  includes(text('web/index.html'), 'v1.6.3');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
 });
 
@@ -220,4 +220,134 @@ test('keyboard inset keeps shell fixed and anchors AI chat without double resize
   assert.match(css, /--keyboard-inset:\s*0px;/, 'keyboard inset variable must default to zero');
   assert.match(css, /\.tabbar\s*\{[^}]*transform:\s*translateY\(calc\(-1 \* var\(--keyboard-inset, 0px\)\)\);/s, 'tabbar must lift above the keyboard via transform');
   assert.match(css, /main\s*\{[^}]*padding:\s*4px var\(--shell-pad-x\) var\(--keyboard-inset, 0px\);/s, 'main padding must reserve keyboard space without resizing shell');
+});
+
+test('keyboard-open hides bottom dock and terminal toolbar on focus/visualViewport shrink and restores on blur', async () => {
+  const css = text('web/styles.css');
+  assert.match(css, /body\.keyboard-open \.tabbar\s*\{[^}]*transform:\s*translateY\(100%\);[^}]*visibility:\s*hidden;/s);
+  assert.match(css, /body\.keyboard-open \.term-chips[^{]*\{[^}]*display:\s*none;/s);
+
+  const appCode = text('web/app.js');
+  includes(appCode, "document.addEventListener('focusin'");
+  includes(appCode, "document.addEventListener('focusout'");
+
+  const bodyClasses = new Set();
+  const docListeners = new Map();
+  const vvListeners = new Map();
+  const styleProps = new Map();
+  const makeStub = () => ({
+    hidden: false,
+    textContent: '',
+    innerHTML: '',
+    value: '',
+    checked: false,
+    dataset: {},
+    style: {},
+    classList: { toggle: () => {}, add: () => {}, remove: () => {}, contains: () => false },
+    addEventListener: () => {},
+    querySelector: () => null,
+    querySelectorAll: () => []
+  });
+  const vv = {
+    height: 800,
+    offsetTop: 0,
+    scale: 1,
+    addEventListener: (type, fn) => {
+      if (!vvListeners.has(type)) vvListeners.set(type, []);
+      vvListeners.get(type).push(fn);
+    }
+  };
+  const chatInput = { nodeType: 1, tagName: 'TEXTAREA', id: 'aiChatInput', readOnly: false, disabled: false };
+  const doc = {
+    activeElement: null,
+    documentElement: { style: { setProperty: (k, v) => styleProps.set(k, v) } },
+    body: {
+      style: {},
+      classList: {
+        toggle: (name, force) => {
+          const on = force === undefined ? !bodyClasses.has(name) : !!force;
+          if (on) bodyClasses.add(name); else bodyClasses.delete(name);
+          return on;
+        },
+        add: (name) => bodyClasses.add(name),
+        remove: (name) => bodyClasses.delete(name),
+        contains: (name) => bodyClasses.has(name)
+      }
+    },
+    querySelector: (sel) => (sel === '#aiChatInput' ? chatInput : makeStub()),
+    querySelectorAll: () => [],
+    addEventListener: (type, fn) => {
+      if (!docListeners.has(type)) docListeners.set(type, []);
+      docListeners.get(type).push(fn);
+    }
+  };
+  const ctx = {
+    console,
+    Date,
+    Math,
+    JSON,
+    setTimeout,
+    clearTimeout,
+    requestAnimationFrame: (fn) => { fn(); return 1; },
+    navigator: { userAgent: 'QuantumLab/1.6.3' },
+    location: { hash: '#ai', protocol: 'https:' },
+    history: { replaceState: () => {} },
+    localStorage: { getItem: () => null, setItem: () => {}, clear: () => {} },
+    sessionStorage: { getItem: () => null, setItem: () => {}, clear: () => {} },
+    matchMedia: () => ({ matches: false }),
+    fetch: async () => ({ ok: false, status: 404, json: async () => ({}) }),
+    innerHeight: 800,
+    innerWidth: 390,
+    visualViewport: vv,
+    document: doc,
+    addEventListener: () => {},
+    dispatchEvent: () => {},
+    PDLVault: {
+      loadProjects: () => [],
+      loadSettings: () => ({}),
+      saveSettings: () => {},
+      getTheme: () => 'dark',
+      vaultBackendLabel: () => 'WebCrypto'
+    },
+    PDLProviders: {
+      PROVIDERS: [],
+      getConnectedProviders: async () => [],
+      loadAgentRouting: () => ({}),
+      getProviderState: () => null
+    },
+    PDLAgents: {
+      AGENTS: [],
+      runtime: { agentStatuses: {}, autoApply: false },
+      onUpdate: () => {},
+      loadThread: () => []
+    },
+    PDLGitHub: { getCachedUser: () => null },
+    PDLStudios: {},
+    DownloadTracker: class DownloadTracker {}
+  };
+  ctx.window = ctx;
+  vm.createContext(ctx);
+  vm.runInContext(appCode, ctx, { filename: 'web/app.js' });
+
+  assert.equal(bodyClasses.has('keyboard-open'), false);
+
+  // Focusing chat input hides dock even when Android adjustResize keeps vv.height === innerHeight.
+  doc.activeElement = chatInput;
+  for (const fn of docListeners.get('focusin') || []) fn({ target: chatInput });
+  assert.equal(bodyClasses.has('keyboard-open'), true);
+
+  // Blurring restores dock after focusout debounce.
+  doc.activeElement = doc.body;
+  for (const fn of docListeners.get('focusout') || []) fn({ target: chatInput });
+  await new Promise((r) => setTimeout(r, 120));
+  assert.equal(bodyClasses.has('keyboard-open'), false);
+
+  // visualViewport shrink (keyboard occlusion) hides dock, restoring height restores dock.
+  vv.height = 460;
+  for (const fn of vvListeners.get('resize') || []) fn();
+  assert.equal(bodyClasses.has('keyboard-open'), true);
+  assert.equal(styleProps.get('--keyboard-inset'), '340px');
+  vv.height = 800;
+  for (const fn of vvListeners.get('resize') || []) fn();
+  assert.equal(bodyClasses.has('keyboard-open'), false);
 });
