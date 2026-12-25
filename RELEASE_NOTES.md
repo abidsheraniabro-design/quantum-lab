@@ -2,7 +2,7 @@
 
 ## [1.7.0] — 2026-12-25
 
-Quantum Lab v1.7.0 ships provider full-control foundations: project-confined file/shell agent tools wired into the provider tool loop (alongside browser tools), with permission presets and dangerous-command/path-confinement safety gates.
+Quantum Lab v1.7.0 ships provider full-control foundations (rebuild includes Android wake-lock hardening: 2h PARTIAL_WAKE_LOCK timeout + isHeld() guard): project-confined file/shell agent tools wired into the provider tool loop (alongside browser tools), with permission presets and dangerous-command/path-confinement safety gates.
 
 - File/shell tools: `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `mkdir`, `shell_exec`, `install_package` (workspace-confined).
 - Safety: dangerous commands always blocked (even Allow all), deny rules enforced, path traversal/absolute/symlink-escape protections, output cap/timeout.

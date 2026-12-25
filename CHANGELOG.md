@@ -7,6 +7,7 @@
 - **Permission presets & gating**: `smart`, `always_ask`, `auto_safe`, `plan_only` presets with legacy policy mapping, Allow-all chat pref sync, and preset-aware command gating (`web/settings.js`, `web/vault.js` path hardening + file write/delete audit).
 
 ### Safety
+- Android wake-lock hardening (v1.7.0 rebuild): `MobileOptimizationService` uses 2h PARTIAL_WAKE_LOCK timeout + `isHeld()`-guarded release; release paths (ACTION_STOP/onDestroy/onTaskRemoved) retained.
 - Workspace path confinement rejects traversal/absolute/drive/UNC/control-char escapes; root delete refused.
 - Dangerous shell commands blocked even with Allow all / auto_safe; deny rules apply; shell execution uses timeout/output-cap and cancel when runner supports it.
 - Tool results reported back to the model; bounded tool loop retained.
