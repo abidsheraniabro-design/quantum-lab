@@ -286,7 +286,7 @@ test('static updater wiring: index.html, service worker, MainActivity, AppUpdate
   const html = text('web/index.html');
   assert.match(html, /<script src="\.\/updater\.js"><\/script>/);
   const sw = text('web/sw.js');
-  assert.match(sw, /const CACHE = 'ql-shell-v1\.7\.1'/);
+  assert.match(sw, /const CACHE = 'ql-shell-v1\.7\.2'/);
   assert.match(sw, /\.\/updater\.js/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   for (const method of ['updaterCheck', 'updaterDownload', 'updaterVerifyAndInstall']) {

@@ -1,5 +1,22 @@
 # Changelog
 
+## [1.7.2] — 2026-12-26
+
+### Changed (browser-first CLI sign-in)
+- **Browser-first Google/CLI sign-in (default)** (`web/harnesses.js`): opens OAuth URL in system browser (Chrome) and auto-polls CLI auth state (`getEnvStatus()` / auth-file flags) every 1.5s; when auth becomes ready, modal auto-closes and status flips to Ready (no manual paste/check). Code paste is kept as an optional fallback toggle ("Use a code instead (fallback)") for flows that require it.
+- **agy**: uses default `agy login` (localhost callback redirect_uri `http://localhost:<port>/auth/callback`, verified from `agy login` output; agy 1.6.4) instead of paste-first. `agy login --no-browser` (verified) is remote-callback + paste fallback.
+- **codex**: prefers `codex login` (localhost callback server on `http://localhost:1455`, redirect `http://127.0.0.1:1455/auth/callback`, verified from real output; codex-cli 0.170.0) before `codex login --device-auth`.
+- **claude**: `claude auth login` (verified) prints remote callback URL (`https://platform.claude.com/oauth/code/callback`, `code=true`) and waits for pasted code ("Paste code here if prompted >") — no localhost callback observed; browser-first open + auto-poll still used, paste remains fallback.
+- **opencode**: `opencode auth login` is interactive/TUI picker in non-interactive mode (verified: "Pass an integration ID..." failure) — no browser URL parse flow; existing behavior retained.
+
+### Step 0 findings (real, this environment)
+- `agy login --help` (1.6.4): `--no-browser` (print URL + paste code), `--status`.
+- `codex login --help` (0.170.0): `--device-auth`, `--with-api-key`, `--with-access-token`.
+- `claude auth login --help` (2.1.329): `--claudeai` (default), `--console`, `--sso`, `--email`.
+- `opencode login --help` (2.6.7): auth login alias; interactive.
+- Auth file checks (LinuxManager.java): gemini `.gemini/oauth_creds.json`, codex `.codex/auth.json`, claude `.claude/.credentials.json`/`.claude.json`, agy `.antigravity/oauth_creds.json|auth.json|.config/agy/auth.json|.agy/auth.json`, opencode `.local/share/opencode/auth.json`.
+- Localhost reachability: node http server on 127.0.0.1 fetch returned 200 OK in this environment; PRoot shares Android network namespace (expected same loopback) — Android Chrome -> localhost callback not device-verified here.
+
 ## [1.7.1] — 2026-12-25
 
 ### Fixed

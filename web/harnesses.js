@@ -442,8 +442,9 @@
       </div>
       <div id="qlAuthBrowserBox" hidden style="margin-top:10px"></div>
       ${meta.codeLogin ? `
-      <div id="qlAuthCodeBox" style="margin-top:10px">
-        <div class="field" style="margin-top:0">
+      <details id="qlAuthCodeBox" style="margin-top:10px">
+        <summary style="cursor:pointer;font-size:12.5px;color:var(--muted)">Use a code instead (fallback)</summary>
+        <div class="field" style="margin-top:8px">
           <label for="qlAuthCodeInput">Paste authorization code or full callback URL</label>
           <input id="qlAuthCodeInput" placeholder="Paste code or callback URL" autocomplete="off" autocapitalize="off" spellcheck="false" />
         </div>
@@ -451,8 +452,8 @@
           <button type="button" class="btn primary sm" id="qlAuthCodeBtn">Submit code</button>
           <button type="button" class="btn ghost sm" id="qlAuthCodePasteBtn">Paste</button>
         </div>
-        <p class="fine" id="qlAuthCodeHint" style="margin-top:6px">If the browser cannot call back to this device, copy the code/callback URL and paste it here.</p>
-      </div>` : ''}
+        <p class="fine" id="qlAuthCodeHint" style="margin-top:6px">Only needed if browser callback cannot complete automatically.</p>
+      </details>` : ''}
       <pre id="qlAuthLog" class="term-out" style="min-height:110px;max-height:200px;margin-top:10px"></pre>
       <div class="btn-row" style="margin-top:10px">
         <button type="button" class="btn ghost" id="qlAuthCancelBtn">Cancel</button>
@@ -480,6 +481,28 @@
     const setStatus = (msg, pct) => {
       if (statusEl && msg) statusEl.textContent = msg;
       if (barEl && typeof pct === 'number') barEl.style.width = `${Math.max(0, Math.min(100, Math.round(pct)))}%`;
+    };
+
+    let finished = false;
+    let pollTimer = null;
+    const stopPoll = () => { if (pollTimer) { clearInterval(pollTimer); pollTimer = null; } };
+    const isAuthedNow = () => {
+      try {
+        const env = getEnvStatus();
+        return !!env?.[meta.authFlag];
+      } catch { return false; }
+    };
+    const startAuthPoll = () => {
+      if (pollTimer || finished) return;
+      pollTimer = setInterval(() => {
+        if (finished) { stopPoll(); return; }
+        if (isAuthedNow()) {
+          finished = true;
+          stopPoll();
+          try { runtime.activeAuthStream?.cancel?.(); } catch { /* ignore */ }
+          markReady();
+        }
+      }, 1500);
     };
 
     const handleChunk = (rawChunk) => {
@@ -522,13 +545,15 @@
           $('#qlReopenAuthUrl')?.addEventListener('click', () => openExternalUrl(openedUrl));
           $('#qlCopyAuthUrl')?.addEventListener('click', () => { copyText(openedUrl); toast('Sign-in URL copied'); });
         }
-        setStatus('Waiting for browser authentication / code paste…', 75);
+        setStatus('Waiting for you to finish sign-in in Chrome. Return to Quantum Lab when done.', 75);
         openExternalUrl(url);
+        startAuthPoll();
       } else if (url && browserBox && !$('#qlCopyAuthUrl')) {
         // URL already seen but UI might need refresh
       }
       if (sawAuthPrompt && !openedUrl) {
-        setStatus('Waiting for authorization code…', 70);
+        setStatus('Waiting for sign-in to complete in browser…', 70);
+        startAuthPoll();
       }
     };
 
@@ -538,11 +563,16 @@
     });
 
     $('#qlAuthCancelBtn')?.addEventListener('click', () => {
+      finished = true;
+      stopPoll();
       runtime.activeAuthStream?.cancel?.();
       window.PDLShell?.closeSheet?.();
     });
 
     const markReady = () => {
+      if (finished) { stopPoll(); }
+      finished = true;
+      stopPoll();
       window.PDLProviders.saveConfig(meta.id, { connected: true, lastTestedAt: Date.now(), lastError: '' });
       const st = window.PDLProviders.getProviderState(meta.id);
       if (st?.models?.[0]?.id) {
@@ -663,6 +693,7 @@
         }
 
         let result;
+        startAuthPoll();
         if (meta.id === 'gemini-cli') {
           const mk = await runAuthStream(['mkdir', '-p', '/root/.gemini'], { timeoutMs: 60000 });
           if (mk.code !== 0) throw new Error(`Could not prepare Gemini settings directory (exit ${mk.code})`);
@@ -671,9 +702,11 @@
           if (writeRes.code !== 0) throw new Error('Could not write Gemini CLI settings');
           result = await runAuthStream([bin, '-p', 'Reply with OK only.'], { env: { NO_BROWSER: 'true' }, keepStdinOpen: true });
         } else if (meta.id === 'codex-cli') {
+          // Prefer localhost-callback browser flow (auto-completes when browser returns).
+          // Fallback: device-auth (user enters code on web page) then headless.
           result = await runFirstSuccess([
-            { argv: [bin, 'login', '--device-auth'], keepStdinOpen: true },
-            { argv: [bin, 'login'], env: { NO_BROWSER: 'true' }, keepStdinOpen: true }
+            { argv: [bin, 'login'], keepStdinOpen: true },
+            { argv: [bin, 'login', '--device-auth'], keepStdinOpen: true }
           ]);
         } else if (meta.id === 'claude-cli') {
           result = await runFirstSuccess([

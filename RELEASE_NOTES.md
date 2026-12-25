@@ -1,5 +1,14 @@
 # Release notes
 
+## [1.7.2] — 2026-12-26
+
+Browser-first CLI Google sign-in (auto-ready, no mandatory code paste):
+- Sign-in opens OAuth URL in Chrome and auto-polls auth state; when auth file appears, status becomes Ready automatically.
+- agy: default `agy login` localhost-callback flow (redirect_uri http://localhost:<port>/auth/callback, verified agy 1.6.4). `--no-browser` is paste fallback.
+- codex: prefers `codex login` localhost callback (http://localhost:1455, verified codex-cli 0.170.0) before `--device-auth`.
+- claude: remote callback + "Paste code here if prompted" (verified claude auth login 2.1.329) — browser opened, paste kept as fallback.
+- opencode: interactive/TUI login (not auto-URL-parsed). Code paste remains optional fallback toggle.
+
 ## [1.7.1] — 2026-12-25
 
 Codex CLI bridge fix (verified against `codex exec --help`, codex-cli 0.170.0):
