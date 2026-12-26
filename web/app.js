@@ -5,13 +5,14 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.7.7';
+  const APP_VERSION = '1.8.0';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
   const TOOLS = [
     { id: 'apk', name: 'APK Builder', sub: 'Real Gradle APK/AAB via GitHub Actions', icon: 'cube', phase: 'live' },
     { id: 'preview', name: 'Preview Studio', sub: 'Sandboxed phone/tablet/desktop + console', icon: 'globe', phase: 'live' },
+    { id: 'media', name: 'Media Studio', sub: 'Image & video generation (free + BYOK)', icon: 'image', phase: 'live' },
     { id: 'terminal', name: 'Terminal', sub: 'xterm.js · project shell + real WebSocket runner', icon: 'terminal', phase: 'live' },
     { id: 'api', name: 'API Studio', sub: 'REST client, headers, JSON & history', icon: 'cloud', phase: 'live' },
     { id: 'doctor', name: 'Project Doctor', sub: 'Static + AI bug, secret & asset scan', icon: 'shield', phase: 'live' },
@@ -759,6 +760,7 @@
       const id = tool.dataset.tool;
       if (id === 'apk') window.PDLStudios.openApkStudio(state.aiProjectId);
       else if (id === 'preview') openLastWorkspace();
+      else if (id === 'media') window.PDLStudios.openMediaStudio();
       else if (id === 'terminal') setView('terminal');
       else if (id === 'api') window.PDLStudios.openApiStudio();
       else if (id === 'doctor') window.PDLStudios.openDoctorStudio(state.aiProjectId);

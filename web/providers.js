@@ -421,6 +421,44 @@
       docsUrl: 'https://antigravity.google/docs/cli'
     },
     {
+      id: 'omniroute',
+      name: 'OmniRoute (local router)',
+      tier: 'local',
+      tierLabel: 'local · free tiers',
+      requiresKey: false,
+      hasCustomUrl: true,
+      keyPlaceholder: '(optional local key)',
+      baseUrl: 'http://127.0.0.1:20128/v1',
+      pricing: 'Free, open-source self-hosted router that forwards requests to connected providers\' free tiers.',
+      rateLimits: 'Depends on the upstream providers connected inside OmniRoute',
+      capabilities: ['local-router', 'free-tier', 'multi-provider', 'streaming', 'tools'],
+      models: [
+        { id: 'auto/best-coding', label: 'Auto · Best Coding', ctx: 'varies', free: true },
+        { id: 'auto/best-fast', label: 'Auto · Best Fast', ctx: 'varies', free: true },
+        { id: 'auto/best-free', label: 'Auto · Best Free', ctx: 'varies', free: true },
+        { id: 'gemini-3.1-flash-lite', label: 'Gemini 3.1 Flash-Lite', ctx: '1M', free: true }
+      ],
+      docsUrl: 'https://omniroute.online'
+    },
+    {
+      id: 'pollinations',
+      name: 'Pollinations AI',
+      tier: 'free',
+      tierLabel: 'free · image/video/text',
+      requiresKey: true,
+      keyPlaceholder: 'sk_… (enter.pollinations.ai/keys)',
+      baseUrl: 'https://gen.pollinations.ai/v1',
+      pricing: 'Free keyless image endpoint; text, key image and video models use a Pollinations key and balance.',
+      rateLimits: 'Free image endpoint: 1 per 45s per IP; key models depend on plan',
+      capabilities: ['openai-compatible', 'image', 'video', 'text', 'streaming'],
+      models: [
+        { id: 'openai/gpt-5.4-nano', label: 'GPT-5.4 Nano (Pollinations)', ctx: 'varies', free: true },
+        { id: 'google/gemini-3.8-flash', label: 'Gemini 3.8 Flash (Pollinations)', ctx: '1M', free: true },
+        { id: 'deepseek/deepseek-v4.1-flash-1214', label: 'DeepSeek V4.1 Flash (Pollinations)', ctx: 'varies', free: true }
+      ],
+      docsUrl: 'https://enter.pollinations.ai/keys'
+    },
+    {
       id: 'custom-openai',
       name: 'Custom OpenAI-compatible',
       tier: 'local',
@@ -1754,6 +1792,7 @@
     if (key.startsWith('gsk_')) return 'groq';
     if (key.startsWith('pplx-')) return 'perplexity';
     if (key.startsWith('hf_')) return 'huggingface';
+    if (key.startsWith('sk_')) return 'pollinations';
     if (key.startsWith('r8_')) return 'replicate';
     if (key.startsWith('fw_')) return 'fireworks';
     // sk- is ambiguous (OpenAI, DeepSeek, others); prefer openai only when no other signal.

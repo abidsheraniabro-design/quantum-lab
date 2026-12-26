@@ -1,5 +1,14 @@
 # Release notes
 
+## [1.8.0] — 2026-12-26
+
+- Media Studio: real image generation via Pollinations free keyless endpoint, Gemini image models (saved Gemini key), and Pollinations Flux (Pollinations key); real video generation via Pollinations video models (Veo 3.1 Fast, Seedance 2.0 Fast, Wan 3.0; Pollinations key) and Gemini Veo 3.1 Fast (saved Gemini key) with async job progress, preview, download, and recent history.
+- Honest limits in UI: video generation requires a key/balance; Pollinations free images are rate-limited (~1 per 45s per IP) and best at moderate sizes.
+- Provider catalog expanded from 18 to 20 providers (+ same 5 CLI harnesses): adds OmniRoute (free self-hosted local router) and Pollinations AI (OpenAI-compatible text + media). `sk_…` keys auto-detect as Pollinations.
+- Media Studio tile in Tools, image/video icons, service-worker cache/assets updated, Settings What's New updated, README/CHANGELOG/KNOWN_LIMITATIONS refreshed.
+- Tests: new `tests/media.test.mjs` with mocked fetch covering image/video generation, auth headers, async polling, errors, and history; all default tests pass.
+- Not phone-tested: live media generation and video playback in Android WebView, real provider media quotas/billing.
+
 ## [1.7.7] — 2026-12-26
 
 - AI chat UX: smarter auto-scroll (no jump when reading up), follow-up suggestion chips after replies, user message Edit/Copy actions, and more empty-state quick suggestions (including "Check system").

@@ -1033,7 +1033,7 @@ function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
     crypto: globalThis.crypto,
     document: doc,
     localStorage: createStorage(),
-    navigator: { userAgent: 'QuantumLab/1.7.7', language: 'en-US', onLine: true },
+    navigator: { userAgent: 'QuantumLab/1.8.0', language: 'en-US', onLine: true },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     getComputedStyle: () => ({}),
     requestAnimationFrame: () => 0,

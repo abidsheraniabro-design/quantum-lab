@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.7';
+  const APP_VERSION = '1.8.0';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1495,6 +1495,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.8.0', 'NEW', 'Media Studio: image & video generation + 20 providers', 'New Media Studio for real image generation (Pollinations free keyless, Gemini image models, Pollinations Flux key) and video generation (Veo 3.1 Fast / Seedance / Wan via Pollinations key, Veo via Gemini key) with preview, download and recent history. Provider catalog expanded to 20 providers (adds OmniRoute local router and Pollinations AI) alongside 5 CLI harnesses.'],
       ['1.7.7', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline shows waiting/thinking/writing/tool steps with elapsed time (no more blank waits). App icon background made transparent (pyramid kept).'],
       ['1.7.7', 'NEW', 'Chat polish, model picker, system_info, dev templates & controls', 'Smarter chat auto-scroll, follow-up suggestions, edit/copy actions, process-expo tool steps. Model picker search + recent. New system_info agent tool. Separate Java/Kotlin/Gradle/Android SDK/Flutter install buttons with size/remaining info. Permissions Center + Tools Manager. Kotlin/Java/Flutter/HTML/Python project templates. Android launcher icon transparent fix.'],
       ['1.7.6', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline in assistant messages with elapsed time. Web/PWA icon pink background removed (transparent).'],

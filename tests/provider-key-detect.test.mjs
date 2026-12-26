@@ -29,6 +29,7 @@ test('detectProviderFromKey maps common prefixes', () => {
   assert.equal(P.detectProviderFromKey('gsk_abc'), 'groq');
   assert.equal(P.detectProviderFromKey('pplx-abc'), 'perplexity');
   assert.equal(P.detectProviderFromKey('hf_abc'), 'huggingface');
+  assert.equal(P.detectProviderFromKey('sk_abc'), 'pollinations');
   assert.equal(P.detectProviderFromKey('sk-proj-abc'), 'openai');
   assert.equal(P.detectProviderFromKey(''), null);
   assert.equal(P.detectProviderFromKey('unknown'), null);

@@ -1362,6 +1362,214 @@
     renderMkt(initialTab);
   }
 
+  /* ==================== 10b. MEDIA STUDIO ==================== */
+
+  function openMediaStudio() {
+    const media = window.PDLMedia;
+    if (!media) { toast('Media Studio is not available'); return; }
+    const imageModels = Array.isArray(media.IMAGE_MODELS) ? media.IMAGE_MODELS : [];
+    const videoModels = Array.isArray(media.VIDEO_MODELS) ? media.VIDEO_MODELS : [];
+    const imgOptions = imageModels.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}${m.free ? ' · free' : ''}</option>`).join('');
+    const vidOptions = videoModels.map((m) => `<option value="${esc(m.id)}">${esc(m.label)}</option>`).join('');
+    const historyRows = (items) => {
+      if (!items.length) return '<p class="fine">No generations yet on this device.</p>';
+      return items.map((h, i) => {
+        const thumb = h.kind === 'image' && h.dataUrl
+          ? `<img src="${esc(h.dataUrl)}" alt="" style="width:48px;height:48px;object-fit:cover;border-radius:10px;flex:none" />`
+          : `<span class="provider-status ${h.kind === 'video' ? 'paid' : 'free'}" style="flex:none">${esc(h.kind)}</span>`;
+        return `<button class="row" type="button" data-media-history="${i}">
+          ${thumb}
+          <span class="row-text">
+            <strong>${esc(String(h.prompt || '').slice(0, 84))}</strong>
+            <small>${esc(h.model || '')} · ${new Date(h.createdAt || Date.now()).toLocaleString()}</small>
+          </span>
+        </button>`;
+      }).join('');
+    };
+
+    openSheet('Media Studio', `
+      <div class="studio-tabs" id="mediaTabs">
+        <button class="studio-tab is-active" data-media-tab="image" type="button">Image</button>
+        <button class="studio-tab" data-media-tab="video" type="button">Video</button>
+      </div>
+      <div id="mediaImagePane">
+        <div class="field"><label for="mediaImgModel">Image model</label><select id="mediaImgModel">${imgOptions}</select></div>
+        <div class="field"><label for="mediaImgPrompt">Prompt</label><textarea id="mediaImgPrompt" rows="3" placeholder="a futuristic city at sunset, cinematic lighting" style="width:100%;padding:10px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)"></textarea></div>
+        <div class="btn-row">
+          <div class="field" style="flex:1"><label for="mediaImgW">Width</label><select id="mediaImgW"><option>512</option><option selected>768</option><option>1024</option></select></div>
+          <div class="field" style="flex:1"><label for="mediaImgH">Height</label><select id="mediaImgH"><option>512</option><option selected>768</option><option>1024</option></select></div>
+          <div class="field" style="flex:1"><label for="mediaImgSeed">Seed</label><input id="mediaImgSeed" type="number" placeholder="random" /></div>
+        </div>
+        <button class="btn primary full" id="mediaImgBtn" type="button">Generate Image</button>
+        <p class="fine" id="mediaImgHint">${esc(imageModels[0]?.note || '')}</p>
+        <div id="mediaImgOut" style="margin-top:10px"></div>
+      </div>
+      <div id="mediaVideoPane" hidden>
+        <div class="field"><label for="mediaVidModel">Video model</label><select id="mediaVidModel">${vidOptions}</select></div>
+        <div class="field"><label for="mediaVidPrompt">Prompt</label><textarea id="mediaVidPrompt" rows="3" placeholder="a paper boat floating on a calm river, cinematic" style="width:100%;padding:10px;border-radius:12px;background:rgba(255,255,255,.04);border:1px solid var(--line)"></textarea></div>
+        <div class="btn-row">
+          <div class="field" style="flex:1"><label for="mediaVidDuration">Duration (s)</label><select id="mediaVidDuration"><option>4</option><option>6</option><option>8</option></select></div>
+          <div class="field" style="flex:1"><label for="mediaVidAspect">Aspect</label><select id="mediaVidAspect"><option>16:9</option><option>9:16</option><option>1:1</option></select></div>
+        </div>
+        <button class="btn primary full" id="mediaVidBtn" type="button">Generate Video</button>
+        <p class="fine" id="mediaVidHint">${esc(videoModels[0]?.note || '')}</p>
+        <p class="fine" id="mediaVidStatus"></p>
+        <div id="mediaVidOut" style="margin-top:10px"></div>
+      </div>
+      <div class="hr"></div>
+      <div class="card-head"><h3>Recent Generations</h3>${media.loadHistory().length ? '<button class="btn ghost sm" id="mediaClearHistory" type="button">Clear</button>' : ''}</div>
+      <div id="mediaHistory" class="stack" style="margin-top:6px">${historyRows(media.loadHistory())}</div>
+    `);
+
+    let lastResult = null;
+
+    const refreshHistory = () => {
+      const host = $('#mediaHistory');
+      if (host) host.innerHTML = historyRows(media.loadHistory());
+    };
+
+    const showResult = (target, res) => {
+      if (!target) return;
+      lastResult = res;
+      const src = res.dataUrl || res.url || '';
+      const isVideo = res.kind === 'video';
+      const meta = [
+        res.provider,
+        res.model,
+        res.width && res.height ? `${res.width}×${res.height}` : '',
+        res.duration ? `${res.duration}s` : ''
+      ].filter(Boolean).map(esc).join(' · ');
+      target.innerHTML = src
+        ? `${isVideo
+            ? `<video controls playsinline src="${esc(src)}" style="width:100%;max-height:320px;border-radius:12px;background:#000;display:block"></video>`
+            : `<img src="${esc(src)}" alt="Generated image" style="width:100%;border-radius:12px;display:block" />`}
+           <p class="fine" style="margin-top:6px">${meta}${res.url && !res.dataUrl ? ' · direct media URL (may require sign-in)' : ''}</p>
+           <button class="btn ghost sm full" id="mediaDownloadBtn" type="button" style="margin-top:6px">Download ${isVideo ? 'Video' : 'Image'}</button>`
+        : '<div class="sheet-note">Generation finished but no preview data was returned.</div>';
+      const dl = $('#mediaDownloadBtn');
+      if (dl) dl.addEventListener('click', () => {
+        if (!lastResult) return;
+        const source = lastResult.dataUrl || lastResult.url || '';
+        if (!source) return;
+        const a = document.createElement('a');
+        const mime = String(lastResult.mime || '');
+        const ext = lastResult.kind === 'video' ? 'mp4' : /jpeg|jpg/.test(mime) ? 'jpg' : /webp/.test(mime) ? 'webp' : 'png';
+        a.href = source;
+        a.download = `quantumlab-${lastResult.kind}-${Date.now()}.${ext}`;
+        if (/^https?:/i.test(source)) a.target = '_blank';
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+      });
+    };
+
+    const switchTab = (tab) => {
+      $$('#mediaTabs .studio-tab').forEach((t) => t.classList.toggle('is-active', t.dataset.mediaTab === tab));
+      $('#mediaImagePane').hidden = tab !== 'image';
+      $('#mediaVideoPane').hidden = tab !== 'video';
+    };
+    $('#mediaTabs').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-media-tab]');
+      if (b) switchTab(b.dataset.mediaTab);
+    });
+
+    const syncHint = (selectId, hintId, list) => {
+      const sel = $(selectId);
+      if (!sel) return;
+      const meta = list.find((m) => m.id === sel.value);
+      const hint = $(hintId);
+      if (hint) hint.textContent = meta?.note || '';
+    };
+    $('#mediaImgModel').addEventListener('change', () => syncHint('#mediaImgModel', '#mediaImgHint', imageModels));
+    $('#mediaVidModel').addEventListener('change', () => syncHint('#mediaVidModel', '#mediaVidHint', videoModels));
+
+    $('#mediaImgBtn').addEventListener('click', async () => {
+      const btn = $('#mediaImgBtn');
+      const out = $('#mediaImgOut');
+      const prompt = $('#mediaImgPrompt').value.trim();
+      if (!prompt) { out.innerHTML = '<div class="sheet-note" style="color:#ff9b9b">Write a prompt first.</div>'; return; }
+      const seedRaw = $('#mediaImgSeed').value.trim();
+      btn.disabled = true;
+      const label = btn.textContent;
+      btn.textContent = 'Generating…';
+      out.innerHTML = '<div class="sheet-note">Generating image…</div>';
+      try {
+        const res = await media.generateImage({
+          model: $('#mediaImgModel').value,
+          prompt,
+          width: Number($('#mediaImgW').value),
+          height: Number($('#mediaImgH').value),
+          seed: seedRaw === '' ? undefined : Number(seedRaw)
+        });
+        showResult(out, res);
+        refreshHistory();
+      } catch (err) {
+        out.innerHTML = `<div class="sheet-note" style="color:#ff9b9b">${esc(err?.message || String(err))}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+
+    $('#mediaVidBtn').addEventListener('click', async () => {
+      const btn = $('#mediaVidBtn');
+      const out = $('#mediaVidOut');
+      const status = $('#mediaVidStatus');
+      const prompt = $('#mediaVidPrompt').value.trim();
+      if (!prompt) { out.innerHTML = '<div class="sheet-note" style="color:#ff9b9b">Write a prompt first.</div>'; return; }
+      btn.disabled = true;
+      const label = btn.textContent;
+      btn.textContent = 'Rendering…';
+      out.innerHTML = '';
+      if (status) status.textContent = 'Starting video generation…';
+      try {
+        const res = await media.generateVideo({
+          model: $('#mediaVidModel').value,
+          prompt,
+          duration: Number($('#mediaVidDuration').value),
+          aspectRatio: $('#mediaVidAspect').value,
+          onStatus: (msg) => { if (status) status.textContent = msg; }
+        });
+        if (status) status.textContent = 'Done';
+        showResult(out, res);
+        refreshHistory();
+      } catch (err) {
+        if (status) status.textContent = '';
+        out.innerHTML = `<div class="sheet-note" style="color:#ff9b9b">${esc(err?.message || String(err))}</div>`;
+      } finally {
+        btn.disabled = false;
+        btn.textContent = label;
+      }
+    });
+
+    $('#mediaHistory').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-media-history]');
+      if (!b) return;
+      const item = media.loadHistory()[Number(b.dataset.mediaHistory)];
+      if (!item) return;
+      if (item.kind === 'video') {
+        switchTab('video');
+        if ($('#mediaVidPrompt')) $('#mediaVidPrompt').value = item.prompt || '';
+        if ($('#mediaVidModel') && [...$('#mediaVidModel').options].some((o) => o.value === item.model)) $('#mediaVidModel').value = item.model;
+        syncHint('#mediaVidModel', '#mediaVidHint', videoModels);
+        if ($('#mediaVidStatus')) $('#mediaVidStatus').textContent = '';
+        showResult($('#mediaVidOut'), item);
+      } else {
+        switchTab('image');
+        if ($('#mediaImgPrompt')) $('#mediaImgPrompt').value = item.prompt || '';
+        if ($('#mediaImgModel') && [...$('#mediaImgModel').options].some((o) => o.value === item.model)) $('#mediaImgModel').value = item.model;
+        syncHint('#mediaImgModel', '#mediaImgHint', imageModels);
+        showResult($('#mediaImgOut'), item);
+      }
+    });
+
+    $('#mediaClearHistory')?.addEventListener('click', () => {
+      media.clearHistory();
+      refreshHistory();
+      toast('Media history cleared');
+    });
+  }
+
   /* ==================== 11. SECURITY AUDIT & PLANS ==================== */
 
   function openSecurityAuditSheet() {
@@ -1405,6 +1613,7 @@
     openDatabaseStudio,
     openDeployStudio,
     openMarketplaceStudio,
+    openMediaStudio,
     openSecurityAuditSheet,
     openPlansSheet
   };

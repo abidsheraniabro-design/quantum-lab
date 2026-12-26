@@ -2,9 +2,18 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.7.7)
+## Current status (v1.8.0)
 
-> v1.7.7 is the current release target on `main`: adds AntiGem-style live Process Expo (collapsible step/timer timeline so waits are never blank) and transparent app icon background (pyramid kept). v1.7.5 added global+project memory, real update UX, agent tools (git/web_fetch/plan_todo), and local automations/reminders. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.8.0 is the current release target on `main`: adds Media Studio for real image and video generation, and expands the provider catalog to 20 providers + 5 CLI harnesses (adds OmniRoute local router and Pollinations AI). v1.7.7 added live Process Expo and the transparent app icon; v1.7.5 added global+project memory, update UX, agent tools (git/web_fetch/plan_todo), and local automations/reminders. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Media Studio & 20-provider catalog (v1.8.0)
+
+- **Media Studio (`web/media.js` + `web/ui-studios.js`)**: Tools → Media Studio with Image and Video tabs, prompt/dimension/seed controls, duration/aspect controls, preview, one-tap download, and recent generations history (last 8 stored locally in `pdl.media.history.v1`; oversized inline media is not cached).
+- **Image generation**: Pollinations free keyless endpoint (`image.pollinations.ai`, no API key; about 1 request / 45s per IP), Gemini image models using your saved Gemini API key (`gemini-3.1-flash-image-preview`, `gemini-3-pro-image-preview`), and Pollinations Flux with a Pollinations key.
+- **Video generation**: Pollinations video models (Veo 3.1 Fast, Seedance 2.0 Fast, Wan 3.0) using a Pollinations key with async `Prefer: respond-async` job polling, and Gemini Veo 3.1 Fast using your saved Gemini API key. Video providers require a key/balance (Pollinations key or Google AI plan/quota); the UI states this before running — no paid service is bundled or auto-purchased.
+- **Provider catalog (`web/providers.js`)**: adds **OmniRoute** (free, self-hosted local router at `http://127.0.0.1:20128/v1`, optional custom URL) and **Pollinations AI** (OpenAI-compatible text + media via `gen.pollinations.ai/v1`) to the existing 18 providers → **20 providers + 5 CLI harnesses** (Gemini CLI, Codex, Claude Code, OpenCode CLI, Antigravity CLI). `sk_…` keys auto-detect as Pollinations.
+- **Tests**: `tests/media.test.mjs` mocks fetch and verifies image/video URLs, auth headers, request payloads, async job polling, error handling, and history cap/clear; all suites pass via `npm test`.
+- **Not verified on a physical phone**: live image/video generation inside Android WebView, real Pollinations/Gemini media quotas and billing, and Android WebView video playback codecs.
 
 ### Memory, updates, agent tools & automations (v1.7.5)
 
@@ -106,7 +115,7 @@ An AI-powered software development laboratory for Android — streaming AI chat,
 - **Four specialists in one shared project thread**: Architect AI, Developer AI, Debugger AI, and Tester & Reviewer AI (`web/agents.js`).
 - **Six collaboration modes**: All Agents, Architect, Developer, Debugging, Code Review, and Autonomous Mode (with approval-gate toggle).
 - **Inline Diff Cards & Approval Gates**: Proposed `file:<path>` edits render line-by-line diffs with **Approve & Apply** / **Reject** controls and automatic version snapshots.
-- **18 free-first providers (`web/providers.js`)**: honest BYOK adapters with live connection tests, native SSE/NDJSON streaming, token usage tracking, per-agent routing, and fallback order for Google Gemini (native + OpenAI-compatible), OpenRouter free routes, Groq, Cerebras, Mistral, GitHub Models, Hugging Face, Together, SambaNova, NVIDIA NIM, Cloudflare Workers AI, Ollama, LM Studio, OpenCode Server, DeepSeek, Qwen, and any custom OpenAI-compatible endpoint.
+- **20 providers + 5 CLI harnesses (`web/providers.js`, `web/harnesses.js`)**: honest BYOK adapters with live connection tests, native SSE/NDJSON streaming, token usage tracking, per-agent routing, and fallback order for Google Gemini (native + OpenAI-compatible), OpenRouter free routes, Groq, Cerebras, Mistral, GitHub Models, Hugging Face, Together, SambaNova, NVIDIA NIM, Cloudflare Workers AI, Ollama, LM Studio, OpenCode Server, DeepSeek, Qwen, OmniRoute (local router), Pollinations AI, and any custom OpenAI-compatible endpoint — plus Gemini CLI, Codex, Claude Code, OpenCode CLI, and Antigravity CLI harnesses.
 
 ### 3. Mobile IDE & Project Wizard
 - **CodeMirror 6** (`web/workspace.js` + `web-src/`): 20+ languages, tabs, file explorer, project-wide search, JSON formatting, light & dark themes, per-file version history & restore, ZIP import & export.
@@ -133,6 +142,7 @@ PDL_TERM_TOKEN="$(openssl rand -hex 16)" node server/terminal-server.mjs
 ```
 
 ### 6. Developer Studios & Marketplace
+- **Media Studio (`web/media.js`)**: Image generation (Pollinations free keyless, Gemini image models, Pollinations Flux) and video generation (Veo/Seedance/Wan via Pollinations key, Veo via Gemini key) with preview, download, and recent history.
 - **API Studio (`web/devtools.js`)**: Real REST client (GET/POST/PUT/PATCH/DELETE), headers, body, timing, pretty JSON & history.
 - **Database Studio**: In-browser SQL engine (`CREATE TABLE`, `INSERT`, `SELECT`, `UPDATE`, `DELETE`, `SHOW TABLES`, `DESCRIBE`) + Supabase PostgREST connector.
 - **Website Deployment Studio**: Deploy directly to GitHub Pages, Netlify (File Digest API), and Vercel, plus per-project env vars.

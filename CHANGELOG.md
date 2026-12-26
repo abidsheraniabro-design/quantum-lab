@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.8.0] — 2026-12-26
+
+### Added
+- **Media Studio (image + video generation)** — new `web/media.js` and Tools → Media Studio in `web/ui-studios.js` with Image/Video tabs, prompt/width/height/seed controls, duration/aspect controls, preview, download, and recent history (last 8 entries, capped inline storage).
+  - **Image**: Pollinations free keyless endpoint (`image.pollinations.ai`), Gemini image models (`gemini-3.1-flash-image-preview`, `gemini-3-pro-image-preview`) via saved Gemini key, Pollinations Flux via Pollinations key.
+  - **Video**: Pollinations models (Veo 3.1 Fast, Seedance 2.0 Fast, Wan 3.0) via Pollinations key with async job polling, and Veo 3.1 Fast via saved Gemini key. Video requires a key/balance (honest note shown in UI).
+- **Provider catalog expanded to 20 providers + 5 harnesses** — added **OmniRoute** (free self-hosted local router, optional custom URL) and **Pollinations AI** (OpenAI-compatible text + media, `gen.pollinations.ai/v1`) to `web/providers.js`; `sk_…` key prefix auto-detects as Pollinations. CLI harnesses remain Gemini CLI, Codex, Claude Code, OpenCode CLI, Antigravity CLI.
+- **UI wiring** — Media Studio tool tile + `i-image`/`i-video` icons in `web/index.html`, `web/app.js`; scripts and service-worker asset list include `media.js`; Settings What's New entry for 1.8.0.
+- **Tests** — added `tests/media.test.mjs` (11 tests) covering catalogs, URL builders, Pollinations free/Gemini/Pollinations-key images, Pollinations async video job + failure path, Gemini Veo operation polling/download, errors, and history cap/clear. All test files updated for v1.8.0.
+
+### Not verified
+- Real-device WebView live image/video generation, real Pollinations/Gemini media quotas/billing, and Android WebView video playback codecs.
+
 ## [1.7.7] — 2026-12-26
 
 - Process Expo (AntiGem-style): live collapsible process timeline in assistant messages (Preparing context → Waiting for first token → Thinking/Writing/Tool → Done/Error) with ticking elapsed time, so long waits no longer feel blank.

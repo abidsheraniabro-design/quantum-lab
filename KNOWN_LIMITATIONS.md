@@ -1,6 +1,12 @@
 # Known limitations
 
-## Current (v1.7.4)
+## Current (v1.8.0)
+
+### Media Studio (v1.8.0)
+- Image generation: Pollinations free keyless endpoint works without an API key but is rate-limited (~1 request / 45s per IP) and quality is best around moderate sizes; Gemini image models and Pollinations Flux require your own saved key.
+- Video generation: all listed video models require a key/balance (Pollinations key or Google Gemini plan/quota). Pollinations jobs poll in the foreground (default 5s, up to ~10 min) while the sheet stays open; closing/reloading the app does not resume a job.
+- Recent generations keep at most 8 local entries; large media data URLs are not stored inline (history keeps prompt/metadata and URL when available).
+- Not verified: live media generation and video playback in Android WebView, real provider quotas/billing, and every model's exact query-parameter support.
 
 ### Mobile shell / keyboard
 - Pinned shell and keyboard inset handling are covered by static/headless checks only. Real Android WebView IME behavior (`adjustResize` vs overlay, keyboard animation, `visualViewport` timing, third-party keyboards) is not verified on a physical device.
