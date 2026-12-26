@@ -1,5 +1,5 @@
 /* Quantum Lab — offline shell */
-const CACHE = 'ql-shell-v1.7.2';
+const CACHE = 'ql-shell-v1.7.3';
 const ASSETS = [
   './',
   './index.html',

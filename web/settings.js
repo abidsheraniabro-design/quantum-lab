@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.2';
+  const APP_VERSION = '1.7.3';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1246,11 +1246,27 @@
           ${harness ? '<button type="button" class="btn ghost sm" data-set-action="open-harnesses">Browser sign-in</button>' : ''}
         </div>
       `)}
-      ${card('CLI', `
-        ${kv('CLI binary', 'Not bundled')}
+      ${(() => {
+        const cliLabel = /\bcli\b/i.test(String(title)) ? String(title) : `${title} CLI`;
+        const harnessId = cliProviderId || (harness ? providerId : '');
+        const env = (() => { try { return window.PDLHarnesses?.getEnvStatus?.() || {}; } catch { return {}; } })();
+        const states = (() => { try { return window.PDLHarnesses?.getHarnessStates?.() || []; } catch { return []; } })();
+        const hs = states.find((x) => x && x.id === harnessId) || null;
+        const installed = !!(hs?.installed || (harnessId === 'agy-cli' && env.agyCli) || (harnessId === 'gemini-cli' && env.geminiCli) || (harnessId === 'claude-cli' && env.claudeCli) || (harnessId === 'codex-cli' && env.codexCli) || (harnessId === 'opencode-cli' && env.opencodeCli));
+        const ready = !!(hs?.ready || (harnessId === 'agy-cli' && env.agyAuthed) || (harnessId === 'gemini-cli' && env.geminiAuthed) || (harnessId === 'claude-cli' && env.claudeAuthed) || (harnessId === 'codex-cli' && env.codexAuthed));
+        const version = hs?.version || '';
+        const binary = hs?.path || (installed ? 'detected in PRoot' : 'Not installed');
+        const status = ready ? 'Ready' : (installed ? 'Installed' : 'Not installed');
+        return card('CLI', `
+        ${kv('CLI binary', binary)}
+        ${kv('Version', version || (installed ? 'detected' : '—'))}
+        ${kv('Status', status)}
         ${kv('Execution', 'BYOK HTTP API' + (cli ? ` · CLI route ${cli.connected ? 'connected' : 'not connected'}` : ''))}
-        ${unavailable(`Install ${title} CLI`, 'AntiGem downloads agent binaries into the Linux rootfs', 'Unavailable')}
-      `, 'Quantum Lab talks to real provider APIs directly, so no CLI download or login shim is required.')}
+        ${installed
+          ? `<div class="set-actions"><button type="button" class="btn primary sm" data-set-action="open-harnesses">Manage ${esc(cliLabel)}</button></div>`
+          : unavailable(`Install ${esc(cliLabel)}`, 'Installs on demand inside PRoot Ubuntu (no bundled binaries).', 'Not installed')}
+      `, 'CLIs run inside the on-device Ubuntu/PRoot environment when installed. Nothing is bundled in the APK.');
+      })()}
       ${memory ? card('Memory', `
         ${field('Instructions (CLAUDE.md style)', `<textarea data-pref="claudeMemory" rows="5" placeholder="Project conventions, commands and preferences the assistant should remember.">${esc(prefs.claudeMemory)}</textarea>`)}
         <p class="set-hint">Included in the system prompt for every chat.</p>
@@ -1545,7 +1561,7 @@
     { id: 'memory', title: 'Memory', subtitle: 'What the AI remembers from old chats', icon: 'database', group: 'Agents & models', render: sectionMemory, badge: () => `${window.PDLMemory?.list?.().length || 0} saved` },
     { id: 'model-accounts', title: 'Models & Accounts', subtitle: 'On/off, login, logout and account switch', icon: 'key', group: 'Agents & models', render: sectionModelAccounts, badge: () => 'Accounts' },
     { id: 'antigravity', title: 'Antigravity', subtitle: 'CLI, MCP, skills and permissions', icon: 'rocket', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity', lede: 'Google DeepMind agent backend. Quantum Lab exposes the Antigravity provider route and real API calls.', providerId: 'antigravity', cliProviderId: 'gemini-cli', harness: true }), badge: () => providerStatus('antigravity').connected ? 'Connected' : 'Not connected' },
-    { id: 'agy-cli', title: 'Antigravity CLI', subtitle: 'agy version and install', icon: 'code', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity CLI', lede: 'Run the agy CLI on this device or a server. The CLI binary is not shipped in this APK.', providerId: 'gemini-cli', harness: true }), badge: () => 'No binary' },
+    { id: 'agy-cli', title: 'Antigravity CLI', subtitle: 'agy version and install', icon: 'code', group: 'Agents & models', render: () => engineSection({ title: 'Antigravity CLI', lede: 'Run the agy CLI inside the on-device Ubuntu/PRoot environment. Install on demand (not bundled in APK).', providerId: 'agy-cli', cliProviderId: 'agy-cli', harness: true }), badge: () => { try { const st = window.PDLHarnesses?.getHarnessStates?.()?.find(x=>x.id==='agy-cli'); return st?.ready ? 'Ready' : (st?.installed ? 'Installed' : 'Not installed'); } catch { return 'Not installed'; } } },
     { id: 'claude', title: 'Claude Code', subtitle: 'Account, models, permissions & memory', icon: 'key', group: 'Agents & models', render: () => engineSection({ title: 'Claude Code', lede: 'Configure the Anthropic-compatible Claude route. The provider sheet stores your own key in the vault.', providerId: 'claude-cli', harness: true, memory: true }), badge: () => providerStatus('claude-cli').connected ? 'Connected' : 'Not connected' },
     { id: 'claude-page', title: 'Claude · Permissions', subtitle: 'Rules, plugins and stored instructions', icon: 'shield', group: 'Agents & models', render: () => engineSection({ title: 'Claude Code', lede: 'Permission rules and memory shared by the Claude route.', providerId: 'claude-cli', harness: false, memory: true }), badge: () => 'Shared policy' },
     { id: 'opencode', title: 'OpenCode', subtitle: 'Server, providers and approvals', icon: 'terminal', group: 'Agents & models', render: () => engineSection({ title: 'OpenCode', lede: 'OpenCode provider and OpenAI-compatible endpoints, including local Ollama/LM Studio.', providerId: 'opencode', cliProviderId: 'opencode-cli', harness: true }), badge: () => providerStatus('opencode').connected ? 'Connected' : 'Not connected' },

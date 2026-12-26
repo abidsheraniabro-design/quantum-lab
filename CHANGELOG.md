@@ -1,5 +1,19 @@
 # Changelog
 
+## [1.7.3] — 2026-12-26
+
+### Fixed
+- **CLI status/labels** (`web/settings.js`): engine CLI card shows real installed/ready status (from harness/env state) instead of hardcoded "Not bundled/Unavailable"; removes duplicate "CLI CLI" label (e.g. "Antigravity CLI"). agy-cli section wired to `agy-cli` harness state.
+- **Sign-in paste-mode auto-detect** (`web/harnesses.js`): parses OAuth redirect_uri/text; remote callback (e.g. `antigravity.google/oauth-callback`, `platform.claude.com/oauth/code/callback`) or "Paste the authorization code" switches to paste mode (code input auto-shown, "Paste the authorization code from Chrome"); localhost/127.0.0.1 callback stays browser-first. Submit writes code+newline to CLI stdin.
+
+### Added
+- **On-demand CLI install/update/uninstall manager** (`web/harnesses.js`, Agent CLIs sheet): Update/Uninstall actions; install/update runs in PRoot with streamed log + best-effort progress parsing; uninstall removes npm/global binary. No binaries bundled in APK.
+  - Verified package names/versions (npm view, this environment): `@openai/codex@0.180.0`, `@anthropic-ai/claude-code@2.1.358`, `@google/gemini-cli@0.74.1`, `opencode-ai@1.19.6`.
+  - agy install uses existing official installer URL download then `bash install.sh` (no curl|sh).
+
+### Not verified
+- Real device install/update of each CLI inside PRoot; real paste submit on device; real localhost callback completion on device.
+
 ## [1.7.2] — 2026-12-26
 
 ### Changed (browser-first CLI sign-in)

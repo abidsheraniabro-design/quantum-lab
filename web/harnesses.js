@@ -527,6 +527,20 @@
         toast(`Code ${code} copied! Paste it in the browser`);
       }
       const url = extractUrl(rawChunk);
+      const lower = clean.toLowerCase();
+      const asksPaste = /paste (the )?(authorization )?code|paste the code|callback url/.test(lower);
+      const redirectUri = (() => {
+        try { return new URL(url || '').searchParams.get('redirect_uri') || ''; } catch { return ''; }
+      })();
+      const isLocalCallback = /^(https?:\/\/)?(localhost|127\.0\.0\.1|\[::1\])(:\d+)?\//i.test(redirectUri);
+      const isRemoteCallback = !!redirectUri && !isLocalCallback;
+      const pasteMode = asksPaste || isRemoteCallback;
+      if (pasteMode) {
+        // Show paste input immediately (do not hide behind toggle)
+        const codeBox = $('#qlAuthCodeBox');
+        if (codeBox) { codeBox.hidden = false; codeBox.open = true; }
+        if (codeHintEl) codeHintEl.textContent = 'Paste the authorization code from Chrome, then press Submit.';
+      }
       if (url && url !== openedUrl) {
         openedUrl = url;
         sawAuthPrompt = true;
@@ -535,7 +549,7 @@
           browserBox.innerHTML = `
             <div class="sheet-note" style="margin-top:0">
               ${copiedCode ? `One-time code copied: <strong>${esc(copiedCode)}</strong><br/>` : ''}
-              Browser sign-in URL detected. Open it, complete sign-in, then paste the authorization code/callback URL below.
+              ${pasteMode ? 'Open this URL in Chrome, complete sign-in, then paste the authorization code below.' : 'Opening Chrome for sign-in. Complete sign-in there and return to Quantum Lab.'}
             </div>
             <div style="margin-top:8px;padding:8px;border:1px solid var(--line,#333);border-radius:8px;word-break:break-all;font-size:12px;user-select:text;-webkit-user-select:text">${esc(url)}</div>
             <div class="btn-row" style="margin-top:8px">
@@ -545,14 +559,18 @@
           $('#qlReopenAuthUrl')?.addEventListener('click', () => openExternalUrl(openedUrl));
           $('#qlCopyAuthUrl')?.addEventListener('click', () => { copyText(openedUrl); toast('Sign-in URL copied'); });
         }
-        setStatus('Waiting for you to finish sign-in in Chrome. Return to Quantum Lab when done.', 75);
+        if (pasteMode) {
+          setStatus('Paste the authorization code from Chrome.', 75);
+        } else {
+          setStatus('Waiting for you to finish sign-in in Chrome. Return to Quantum Lab when done.', 75);
+        }
         openExternalUrl(url);
         startAuthPoll();
       } else if (url && browserBox && !$('#qlCopyAuthUrl')) {
         // URL already seen but UI might need refresh
       }
       if (sawAuthPrompt && !openedUrl) {
-        setStatus('Waiting for sign-in to complete in browser…', 70);
+        setStatus(pasteMode ? 'Paste the authorization code from Chrome.' : 'Waiting for sign-in to complete in browser…', 70);
         startAuthPoll();
       }
     };
@@ -986,6 +1004,74 @@
     return { text: finalText, reasoning: '', providerId, model: model || 'default' };
   }
 
+  async function updateHarnessCli(harnessId) {
+    const meta = HARNESS_META.find((h) => h.id === harnessId);
+    if (!meta) return;
+    const nat = native();
+    if (!nat) { toast('Install/update is available in the Android APK.'); return; }
+    window.PDLShell?.openSheet(`${meta.name} · Update`, `
+      <p class="lede">Checking and installing latest ${esc(meta.name)} CLI inside PRoot…</p>
+      <div class="linux-progress"><div class="linux-bar"><span id="qlUpdBar" style="width:20%"></span></div><p id="qlUpdStatus">Starting…</p></div>
+      <pre id="qlUpdLog" class="term-out" style="min-height:110px;max-height:220px;margin-top:10px"></pre>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn ghost" id="qlUpdCancel">Cancel</button></div>
+    `);
+    const logEl = $('#qlUpdLog'); const statusEl = $('#qlUpdStatus'); const barEl = $('#qlUpdBar');
+    const append = (t) => { if (!logEl) return; logEl.textContent += stripAnsi(t); logEl.scrollTop = logEl.scrollHeight; };
+    const set = (m,p) => { if (statusEl) statusEl.textContent = m; if (barEl && typeof p==='number') barEl.style.width = Math.max(0,Math.min(100,p))+'%'; };
+    let stream = null;
+    $('#qlUpdCancel')?.addEventListener('click', () => { try { stream?.cancel?.(); } catch {} window.PDLShell?.closeSheet?.(); });
+    try {
+      await ensureUbuntuReady((m,p)=>set(m,Math.round((p||0)*0.3)));
+      const run = (argv, opts={}) => { stream = streamArgv(argv, { onChunk: (c)=>{ append(c); const pr=parseProgressChunk(c); if(pr?.pct!=null) set(`Downloading… ${Math.round(pr.pct)}% ${pr.speed?pr.speed+'/s':''} ${pr.eta&&pr.eta!=='--:--:--'?'ETA '+pr.eta:''}`.trim(), 30 + pr.pct*0.4); }, timeoutMs: 600000, ...opts }); return stream; };
+      if (meta.installUrl) {
+        const scriptPath = '/root/.ql-cli-install.sh';
+        set(`Downloading ${meta.name} installer…`, 30);
+        let res = await run(['curl','-fL#','-o',scriptPath, meta.installUrl]);
+        if (res.code !== 0) throw new Error(`Download failed (exit ${res.code})`);
+        set(`Installing ${meta.name}…`, 75);
+        res = await run(['bash', scriptPath]);
+        if (res.code !== 0) throw new Error(`Install failed (exit ${res.code})`);
+      } else if (meta.pkg) {
+        const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        set(`Installing ${meta.name} (npm)…`, 35);
+        await run(['mkdir','-p','/root/.npm-global','/root/.config']).catch(()=>({}));
+        await run(['npm','config','set','prefix','/root/.npm-global']).catch(()=>({}));
+        const res = await run(['npm','install','-g', pkg]);
+        if (res.code !== 0) throw new Error(`npm install failed (exit ${res.code})`);
+      } else {
+        throw new Error('No install source configured for this CLI.');
+      }
+      set(`${meta.name} updated/installed.`, 100);
+      toast(`${meta.name} installed/updated`);
+      openHarnessesSheet();
+    } catch (err) {
+      append(`\nError: ${err?.message || err}\n`);
+      set(err?.message || 'Update failed', 0);
+    }
+  }
+
+  async function uninstallHarnessCli(harnessId) {
+    const meta = HARNESS_META.find((h) => h.id === harnessId);
+    if (!meta) return;
+    const nat = native();
+    if (!nat) { toast('Uninstall is available in the Android APK.'); return; }
+    const ok = window.confirm(`Uninstall ${meta.name} CLI from PRoot? Auth/chats are not deleted automatically.`);
+    if (!ok) return;
+    try {
+      if (meta.pkg) {
+        const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        await runArgvChecked(['npm','uninstall','-g',pkg], { timeoutMs: 300000 });
+      } else if (meta.id === 'agy-cli') {
+        await runArgvChecked(['rm','-f','/root/.local/bin/agy','/usr/local/bin/agy','/root/.npm-global/bin/agy'], { timeoutMs: 30000 });
+      }
+      window.PDLProviders.saveConfig(meta.id, { connected: false, lastError: '' });
+      toast(`${meta.name} CLI removed`);
+      openHarnessesSheet();
+    } catch (err) {
+      toast(err?.message || 'Uninstall failed');
+    }
+  }
+
   function openHarnessesSheet() {
     const env = getEnvStatus();
     const gmail = window.PDLGmail?.getAccount?.() || { connected: false };
@@ -1017,10 +1103,15 @@
             ${isReady ? `<span class="harness-tag">${esc(h.plan)}</span>` : ''}
             <span class="harness-tag">${cliInstalled ? `${esc(h.badge)} · Installed` : esc(h.badge)}</span>
           </div>
+          <div class="harness-badges" style="margin-top:4px">
+            ${cliInstalled ? `<span class="harness-tag">v${esc(env[h.envFlag + 'Version'] || env[h.id + 'Version'] || 'installed')}</span>` : ''}
+          </div>
           <div class="harness-actions">
             ${isReady
               ? `<button type="button" class="harness-btn danger" data-harness-signout="${esc(h.id)}">Sign out</button>`
-              : `<button type="button" class="harness-btn primary" data-harness-signin="${esc(h.id)}">${cliInstalled ? 'Sign in' : 'Install &amp; Sign in'}</button>`}
+              : `<button type="button" class="harness-btn primary" data-harness-signin="${esc(h.id)}">${cliInstalled ? 'Sign in' : 'Install'}</button>`}
+            ${cliInstalled ? `<button type="button" class="harness-btn ghost" data-harness-update="${esc(h.id)}">Update</button>` : ''}
+            ${cliInstalled ? `<button type="button" class="harness-btn ghost" data-harness-uninstall="${esc(h.id)}">Uninstall</button>` : ''}
             <button type="button" class="harness-btn ghost" data-harness-settings="${esc(h.id)}">Settings</button>
           </div>
         </div>`;
@@ -1108,6 +1199,12 @@
 
       const outBtn = e.target.closest('[data-harness-signout]');
       if (outBtn) { signOutHarness(outBtn.dataset.harnessSignout); return; }
+
+      const updBtn = e.target.closest('[data-harness-update]');
+      if (updBtn) { updateHarnessCli(updBtn.dataset.harnessUpdate); return; }
+
+      const unBtn = e.target.closest('[data-harness-uninstall]');
+      if (unBtn) { uninstallHarnessCli(unBtn.dataset.harnessUninstall); return; }
 
       const setBtn = e.target.closest('[data-harness-settings]');
       if (setBtn) {

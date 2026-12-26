@@ -1,5 +1,12 @@
 # Release notes
 
+## [1.7.3] — 2026-12-26
+
+- Fix CLI status: real installed/ready state, no "Not bundled" hardcode for detected CLIs, no "CLI CLI" duplicate label.
+- Sign-in auto-detects paste mode for remote-callback OAuth URLs / "Paste the authorization code" prompts (code input auto-shown); localhost callback stays browser-first.
+- On-demand CLI Update/Uninstall in Agent CLIs (PRoot, streamed log/progress). No APK-bundled binaries.
+- Verified (npm view): @openai/codex@0.180.0, @anthropic-ai/claude-code@2.1.358, @google/gemini-cli@0.74.1, opencode-ai@1.19.6. Device install/paste/callback not verified.
+
 ## [1.7.2] — 2026-12-26
 
 Browser-first CLI Google sign-in (auto-ready, no mandatory code paste):
