@@ -82,7 +82,7 @@ test('native Android settings actions are safely bridged', () => {
 
 test('Android development toolchain and APK install flow are wired', () => {
   const settings = text('web/settings.js');
-  for (const tool of ['Kotlin / Java + Gradle', 'Android SDK', 'Flutter', 'React Native', 'C / C++', 'Python', 'HTML / CSS / JavaScript']) {
+  for (const tool of ['Java (JDK 17)', 'Kotlin', 'Gradle', 'Android SDK', 'Flutter SDK', 'React Native', 'C / C++', 'Python', 'HTML / CSS / JavaScript']) {
     assert.match(settings, new RegExp(tool.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')));
   }
   assert.match(settings, /installApkBytes/);
@@ -139,12 +139,12 @@ test('Google login uses the supported Gemini CLI browser flow', () => {
 
 test('updates notify old installed versions', () => {
   const app = text('web/app.js');
-  assert.match(app, /const APP_VERSION = '1\.7\.6'/);
+  assert.match(app, /const APP_VERSION = '1\.7\.7'/);
   assert.match(app, /localStorage\.getItem\(APP_VERSION_KEY\)/);
   assert.match(app, /notifyAppUpdate/);
   assert.match(app, /serviceWorker\.register\('\.\/sw\.js'\)\.then\(watchServiceWorker\)/);
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.7\.6/);
+  assert.match(sw, /ql-shell-v1\.7\.7/);
   const activity = text('android/app/src/main/java/com/pocketdevlab/app/MainActivity.java');
   assert.match(activity, /public boolean notifyAppUpdate\(/);
   assert.match(activity, /NotificationChannel/);
@@ -152,13 +152,13 @@ test('updates notify old installed versions', () => {
 
 test('service worker and version stay in sync', () => {
   const sw = text('web/sw.js');
-  assert.match(sw, /ql-shell-v1\.7\.6/);
+  assert.match(sw, /ql-shell-v1\.7\.7/);
   assert.match(sw, /\.\/settings\.js/);
 
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.7.6');
+  assert.equal(pkg.version, '1.7.7');
   const gradle = text('android/app/build.gradle');
-  assert.match(gradle, /versionName '1\.7\.6'/);
+  assert.match(gradle, /versionName '1\.7\.7'/);
   assert.match(pkg.scripts.test, /settings\.test\.mjs/);
 });
 

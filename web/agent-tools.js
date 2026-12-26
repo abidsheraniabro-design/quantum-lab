@@ -13,7 +13,7 @@
     auto_safe: 'Auto safe',
     plan_only: 'Plan only'
   };
-  const READ_TOOLS = new Set(['list_files', 'read_file', 'web_fetch', 'plan_todo']);
+  const READ_TOOLS = new Set(['list_files', 'read_file', 'web_fetch', 'plan_todo', 'system_info']);
   const MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'mkdir', 'install_package', 'git', 'plan_todo']);
   const SHELL_TOOLS = new Set(['shell_exec', 'install_package', 'git']);
   const PLAN_SAFE_TOOLS = new Set(['plan_todo']); // allowed even in plan_only
@@ -735,6 +735,8 @@
         if ((action === 'update' || action === 'remove') && !id) throw new ToolInputError('id is required');
         return { action, text, id, done, items };
       }
+      case 'system_info':
+        return {};
       default:
         throw new ToolInputError(`Unknown agent tool: ${name}`);
     }
@@ -1047,6 +1049,60 @@
           audit(eventName, { ...auditBase, status: 'denied', error: 'denied by user' });
           return denial('denied by user');
         }
+      }
+
+      if (toolName === 'system_info') {
+        const safe = (v) => {
+          try { return JSON.parse(JSON.stringify(v)); } catch { return String(v); }
+        };
+        const nav = (typeof navigator !== 'undefined') ? navigator : {};
+        const settings = getSettings();
+        const vault = getVault();
+        const providers = (typeof window !== 'undefined' && window.PDLProviders) ? window.PDLProviders : null;
+        const harnesses = (typeof window !== 'undefined' && window.PDLHarnesses) ? window.PDLHarnesses : null;
+        let providerStates = [];
+        try {
+          const list = providers?.PROVIDERS || [];
+          providerStates = list.map((p) => {
+            const st = providers?.getProviderState?.(p.id) || {};
+            return { id: p.id, name: p.name, connected: !!st.connected, enabled: providers?.isEnabled?.(p.id) !== false, hasKey: !!st.hasKey, lastTestedAt: st.lastTestedAt || null, lastError: st.lastError ? String(st.lastError).slice(0, 120) : '' };
+          });
+        } catch {}
+        let cliStates = [];
+        try { cliStates = (harnesses?.getHarnessStates?.() || []).map((s) => ({ id: s.id, name: s.name, installed: !!s.installed, ready: !!s.ready, version: s.version || '' })); } catch {}
+        let project = null;
+        try {
+          const pid = activeProjectId(options);
+          const p = (vault?.loadProjects?.() || []).find((x)=>x.id===pid);
+          project = p ? { id: p.id, name: p.name, type: p.type } : { id: pid };
+        } catch {}
+        const info = {
+          ok: true,
+          app: {
+            version: window.PDLSettings?.version || '',
+            platform: nav.platform || '',
+            userAgent: String(nav.userAgent || '').slice(0, 120),
+            online: !!nav.onLine
+          },
+          runtime: {
+            linux: (typeof window !== 'undefined' && window.PDLTerminal?.state?.()?.linux) || null
+          },
+          project,
+          permissions: {
+            preset: settings?.getPermissionPreset?.() || 'smart',
+            allowAll: !!(options.allowAll)
+          },
+          memory: {
+            total: window.PDLMemory?.count?.() || 0,
+            global: window.PDLMemory?.count?.({ scope: 'global' }) || 0,
+            project: project?.id ? (window.PDLMemory?.count?.({ scope: 'project', projectId: project.id }) || 0) : 0
+          },
+          automations: { total: (window.PDLAutomation?.list?.() || []).length },
+          providers: providerStates,
+          clis: cliStates,
+          tools: toolDefinitions().map((t)=>t.name)
+        };
+        return safe(info);
       }
 
       if (toolName === 'web_fetch') {
@@ -1364,6 +1420,11 @@
         required: ['action'],
         additionalProperties: false
       }
+    },
+    {
+      name: 'system_info',
+      description: 'Get safe local system/app/runtime status: app version, platform, online state, Linux runtime, provider/CLI readiness, permissions preset, memory/automation counts. No secrets or API keys.',
+      parameters: { type: 'object', properties: {}, additionalProperties: false }
     }
   ]);
 

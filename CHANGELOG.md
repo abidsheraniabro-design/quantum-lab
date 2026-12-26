@@ -1,6 +1,6 @@
 # Changelog
 
-## [1.7.6] — 2026-12-26
+## [1.7.7] — 2026-12-26
 
 - Process Expo (AntiGem-style): live collapsible process timeline in assistant messages (Preparing context → Waiting for first token → Thinking/Writing/Tool → Done/Error) with ticking elapsed time, so long waits no longer feel blank.
 - App icon: removed pink background (transparent), kept pyramid front.

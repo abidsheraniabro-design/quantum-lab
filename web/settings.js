@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.6';
+  const APP_VERSION = '1.7.7';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -43,6 +43,7 @@
       allowAll: false,
       rules: []
     },
+    links: { openMode: 'external' },
     agents: {
       enabled: { architect: true, developer: true, debugger: true, tester: true },
       globalContext: '',
@@ -175,6 +176,8 @@
       try { prefs.theme.mode = window.PDLVault?.getTheme?.() === 'light' ? 'light' : 'dark'; } catch { /* ignore */ }
     }
     prefs.permissions = normalizePermissions(prefs.permissions);
+    if (!prefs.links || typeof prefs.links !== 'object') prefs.links = { openMode: 'external' };
+    if (!['external','inapp'].includes(prefs.links.openMode)) prefs.links.openMode = 'external';
     if (!Array.isArray(prefs.slashCommands)) prefs.slashCommands = [];
     if (!Array.isArray(prefs.mcpServers)) prefs.mcpServers = [];
     return prefs;
@@ -1411,13 +1414,16 @@
   }
 
   const ANDROID_DEV_TOOLS = [
-    { id: 'core', title: 'Kotlin / Java + Gradle', size: '≈650 MB', detail: 'JDK 17, Kotlin compiler, Gradle, Git, ZIP tools', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-17-jdk kotlin gradle git unzip zip curl wget' },
-    { id: 'sdk', title: 'Android SDK', size: '≈2–4 GB', detail: 'Command-line tools, platform-tools, Android 35 and build-tools', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y unzip wget; mkdir -p /opt/android-sdk/cmdline-tools; cd /tmp; wget -q https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O android-tools.zip; rm -rf /opt/android-sdk/cmdline-tools/latest /tmp/cmdline-tools; unzip -q android-tools.zip -d /tmp/cmdline-tools; mv /tmp/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest; yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null 2>&1 || true; /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk "platform-tools" "platforms;android-35" "build-tools;35.0.0"; printf "export ANDROID_HOME=/opt/android-sdk\\nexport PATH=\\$PATH:\\$ANDROID_HOME/platform-tools:\\$ANDROID_HOME/cmdline-tools/latest/bin\\n" > /etc/profile.d/android-sdk.sh' },
-    { id: 'flutter', title: 'Flutter', size: '≈1.5 GB', detail: 'Flutter stable SDK and Linux build prerequisites', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip xz-utils zip libglu1-mesa; if [ -d /opt/flutter/.git ]; then cd /opt/flutter && git pull --ff-only; else git clone --depth 1 -b stable https://github.com/flutter/flutter.git /opt/flutter; fi; /opt/flutter/bin/flutter precache' },
-    { id: 'react-native', title: 'React Native', size: '≈700 MB', detail: 'Node, npm and React Native CLI helpers', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm; npm install -g react-native-cli' },
-    { id: 'cpp', title: 'C / C++', size: '≈350 MB', detail: 'GCC, G++, CMake, Ninja and Make', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake ninja-build' },
-    { id: 'python', title: 'Python', size: '≈180 MB', detail: 'Python 3, pip, venv and native build headers', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-pip python3-venv python3-dev' },
-    { id: 'web', title: 'HTML / CSS / JavaScript', size: '≈120 MB', detail: 'Node.js, npm and a local static web toolchain', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm' }
+    { id: 'java', title: 'Java (JDK 17)', size: '≈300 MB', detail: 'OpenJDK 17 — required for Java/Android/Gradle builds', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y openjdk-17-jdk', versionCmd: 'java -version 2>&1 | head -n 1' },
+    { id: 'kotlin', title: 'Kotlin', size: '≈80 MB', detail: 'Kotlin compiler (kotlinc) for Kotlin apps', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y kotlin', versionCmd: 'kotlinc -version 2>&1 | tail -n 1' },
+    { id: 'gradle', title: 'Gradle', size: '≈120 MB', detail: 'Gradle build tool for Java/Kotlin/Android projects', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y gradle', versionCmd: 'gradle --version 2>/dev/null | grep Gradle | head -n 1' },
+    { id: 'build-essentials', title: 'Build essentials (Git/zip/curl)', size: '≈50 MB', detail: 'git, unzip, zip, curl, wget for project/build workflows', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y git unzip zip curl wget', versionCmd: 'git --version 2>&1 | head -n 1' },
+    { id: 'sdk', title: 'Android SDK', size: '≈2–4 GB', detail: 'Command-line tools, platform-tools, Android 35 and build-tools', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y unzip wget; mkdir -p /opt/android-sdk/cmdline-tools; cd /tmp; wget --progress=dot:giga https://dl.google.com/android/repository/commandlinetools-linux-11076708_latest.zip -O android-tools.zip; rm -rf /opt/android-sdk/cmdline-tools/latest /tmp/cmdline-tools; unzip -q android-tools.zip -d /tmp/cmdline-tools; mv /tmp/cmdline-tools/cmdline-tools /opt/android-sdk/cmdline-tools/latest; yes | /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk --licenses >/dev/null 2>&1 || true; /opt/android-sdk/cmdline-tools/latest/bin/sdkmanager --sdk_root=/opt/android-sdk "platform-tools" "platforms;android-35" "build-tools;35.0.0"; printf "export ANDROID_HOME=/opt/android-sdk\\nexport PATH=\\$PATH:\\$ANDROID_HOME/platform-tools:\\$ANDROID_HOME/cmdline-tools/latest/bin\\n" > /etc/profile.d/android-sdk.sh', versionCmd: 'test -d /opt/android-sdk && echo Android SDK installed || echo not installed' },
+    { id: 'flutter', title: 'Flutter SDK', size: '≈1.5 GB', detail: 'Flutter stable SDK for Flutter apps (Android)', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y git curl unzip xz-utils zip libglu1-mesa; if [ -d /opt/flutter/.git ]; then cd /opt/flutter && git pull --ff-only; else rm -rf /opt/flutter && git clone --depth 1 -b stable https://github.com/flutter/flutter.git /opt/flutter; fi; export PATH="$PATH:/opt/flutter/bin"; flutter --version || true; printf "export PATH=\\\\$PATH:/opt/flutter/bin\\\\n" > /etc/profile.d/flutter.sh', versionCmd: '(/opt/flutter/bin/flutter --version 2>/dev/null | head -n 1) || echo not installed' },
+    { id: 'react-native', title: 'React Native', size: '≈700 MB', detail: 'Node, npm and React Native CLI helpers', command: 'set -e; apt-get update; DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm; npm install -g react-native-cli', versionCmd: 'react-native --version 2>&1 | head -n 1' },
+    { id: 'cpp', title: 'C / C++', size: '≈350 MB', detail: 'GCC, G++, CMake, Ninja and Make', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y build-essential cmake ninja-build', versionCmd: 'g++ --version 2>&1 | head -n 1' },
+    { id: 'python', title: 'Python', size: '≈180 MB', detail: 'Python 3, pip, venv and native build headers', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y python3 python3-pip python3-venv python3-dev', versionCmd: 'python3 --version 2>&1 | head -n 1' },
+    { id: 'web', title: 'HTML / CSS / JavaScript', size: '≈120 MB', detail: 'Node.js, npm and a local static web toolchain', command: 'apt-get update && DEBIAN_FRONTEND=noninteractive apt-get install -y nodejs npm', versionCmd: 'node --version 2>&1 | head -n 1' }
   ];
 
   function renderAndroidDevelopment() {
@@ -1489,7 +1495,9 @@
 
   function sectionChangelog() {
     const entries = [
-      ['1.7.6', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline shows waiting/thinking/writing/tool steps with elapsed time (no more blank waits). App icon background made transparent (pyramid kept).'],
+      ['1.7.7', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline shows waiting/thinking/writing/tool steps with elapsed time (no more blank waits). App icon background made transparent (pyramid kept).'],
+      ['1.7.7', 'NEW', 'Chat polish, model picker, system_info, dev templates & controls', 'Smarter chat auto-scroll, follow-up suggestions, edit/copy actions, process-expo tool steps. Model picker search + recent. New system_info agent tool. Separate Java/Kotlin/Gradle/Android SDK/Flutter install buttons with size/remaining info. Permissions Center + Tools Manager. Kotlin/Java/Flutter/HTML/Python project templates. Android launcher icon transparent fix.'],
+      ['1.7.6', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline in assistant messages with elapsed time. Web/PWA icon pink background removed (transparent).'],
       ['1.7.5', 'NEW', 'Memory scope, update UX, agent power-ups & local automations', 'Global + per-project persistent memory (scoped, pinned, auto-capture) injected into prompts with Settings management. Real update-available UX (version compare, status/changelog, boot check toast). New agent tools: git (safe shell-gated), web_fetch (read-only http(s), private-URL blocked), plan_todo (local per-project plan). Local automations/reminders scheduler (runs while app is open).'],
       ['1.7.4', 'NEW', 'Live thinking, browser action audit & safer CLI permission gate', 'Live streaming thinking/reasoning with elapsed/char counter and multi-segment collapsible blocks; browser tool actions audited; Allow all no longer auto-denies safe CLI tool requests (dangerous commands still blocked).'],
       ['1.7.3', 'FIX', 'Real CLI status, sign-in paste detection & on-demand update/uninstall', 'Real installed/ready CLI state, auto-detected paste mode for remote-callback OAuth URLs, and on-demand CLI update/uninstall in PRoot (no APK-bundled binaries).'],
@@ -1577,6 +1585,105 @@
     `;
   }
 
+  async function refreshPermissionsCenter() {
+    const setText = (id, val) => { const el = document.getElementById(id); if (el) el.textContent = val; };
+    try {
+      if (navigator.permissions?.query) {
+        try { const r = await navigator.permissions.query({ name: 'microphone' }); setText('permMicState', `Status: ${r.state}`); } catch { setText('permMicState', 'Status: unavailable'); }
+        try { const r = await navigator.permissions.query({ name: 'camera' }); setText('permCamState', `Status: ${r.state}`); } catch { setText('permCamState', 'Status: unavailable'); }
+      } else {
+        setText('permMicState', 'Status: unknown (tap Request)');
+        setText('permCamState', 'Status: unknown (tap Request)');
+      }
+    } catch {}
+    try { setText('permNotifState', `Status: ${typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'}`); } catch {}
+  }
+
+  async function checkPermissionState(name) {
+    try {
+      if (!navigator.permissions?.query) return 'unknown';
+      const r = await navigator.permissions.query({ name });
+      return r?.state || 'unknown';
+    } catch { return 'unknown'; }
+  }
+
+  function sectionToolsManager() {
+    return `
+      <p class="set-lede">See what tools are installed, their versions, and test them. Install/update uses the on-device Ubuntu/PRoot runtime.</p>
+      ${card('System tools', `
+        <div class="set-actions" style="margin-bottom:10px">
+          <button type="button" class="btn primary sm" data-set-action="tools-refresh">Refresh versions</button>
+          <button type="button" class="btn ghost sm" data-set-action="open-harnesses">Open CLI installs</button>
+          <button type="button" class="btn ghost sm" data-set-action="open-terminal">Open terminal</button>
+        </div>
+        <div id="toolsManagerList">
+          <div class="set-list-item"><span class="settings-row-main"><strong>node</strong><small id="tool-ver-node">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>npm</strong><small id="tool-ver-npm">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>python3</strong><small id="tool-ver-python3">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>git</strong><small id="tool-ver-git">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>gh</strong><small id="tool-ver-gh">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>curl</strong><small id="tool-ver-curl">Not checked</small></span></div>
+        </div>
+      `)}
+      ${card('AI CLIs', `
+        <p class="set-hint">Version/status for agent CLIs. Use Install/Update/Test in Agent CLIs.</p>
+        <div id="toolsManagerClis">
+          <div class="set-list-item"><span class="settings-row-main"><strong>gemini</strong><small id="tool-ver-gemini">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>codex</strong><small id="tool-ver-codex">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>claude</strong><small id="tool-ver-claude">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>opencode</strong><small id="tool-ver-opencode">Not checked</small></span></div>
+          <div class="set-list-item"><span class="settings-row-main"><strong>agy</strong><small id="tool-ver-agy">Not checked</small></span></div>
+        </div>
+        <div class="set-actions" style="margin-top:10px">
+          <button type="button" class="btn ghost sm" data-set-action="open-harnesses">Install / Update / Sign in</button>
+        </div>
+      `)}
+      ${note('Version checks run inside the native Linux runtime. If a tool is missing, install it from Terminal or Agent CLIs.')}
+    `;
+  }
+
+  function sectionPermissionsCenter() {
+    const notif = (typeof Notification !== 'undefined') ? Notification.permission : 'unsupported';
+    return `
+      <p class="set-lede">Check and grant permissions used by Quantum Lab (mic, camera, notifications, files). On Android, some permissions also depend on system app settings.</p>
+      ${card('Permissions', `
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Microphone (voice input)</strong><small id="permMicState">Status: checking…</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="perm-mic">Request</button>
+        </div>
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Camera</strong><small id="permCamState">Status: checking…</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="perm-camera">Request</button>
+        </div>
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Notifications / reminders</strong><small id="permNotifState">Status: ${esc(notif)}</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="perm-notif">Request</button>
+        </div>
+        <div class="set-list-item">
+          <span class="settings-row-main"><strong>Files / gallery (attach)</strong><small>Available via file picker when you attach files/images.</small></span>
+          <button type="button" class="btn ghost sm" data-set-action="perm-files">Open picker</button>
+        </div>
+      `)}
+      ${card('Browser / links', `
+        <div class="field"><label for="linkOpenMode">Open links</label>
+          <select id="linkOpenMode" data-pref="links.openMode">
+            <option value="external" ${prefs.links?.openMode !== 'inapp' ? 'selected' : ''}>External browser (Chrome/default)</option>
+            <option value="inapp" ${prefs.links?.openMode === 'inapp' ? 'selected' : ''}>In-app/browser tab</option>
+          </select>
+        </div>
+        <p class="set-hint">Used for release links and sign-in links where supported.</p>
+      `)}
+      ${card('Android app settings', `
+        <div class="set-actions">
+          <button type="button" class="btn ghost sm" data-set-action="open-app-settings">Open app settings</button>
+          <button type="button" class="btn ghost sm" data-set-action="open-notification-settings">Open notification settings</button>
+        </div>
+        <p class="set-hint">If a permission was denied, allow it from Android app settings.</p>
+      `)}
+      ${note('WebView permission support depends on Android version and the app shell. Quantum Lab requests permissions only when you use the related feature.')}
+    `;
+  }
+
   function sectionAbout() {
     const native = (() => { try { return window.PDLVault?.isNative?.() || false; } catch { return false; } })();
     return `
@@ -1657,6 +1764,8 @@
     { id: 'skills', title: 'Skills & Plugins', subtitle: 'Agent capabilities and extensions', icon: 'flask', group: 'Tools & runtime', render: sectionSkills, badge: () => { try { const st = window.PDLMarketplace.loadState(); return `${Object.values(st.skills || {}).filter((s) => s.installed).length} skills`; } catch { return '0 skills'; } } },
     { id: 'terminal', title: 'Terminal & Shell', subtitle: 'Rootfs, styling and buffer size', icon: 'terminal', group: 'Tools & runtime', render: sectionTerminal, badge: () => { try { return window.PDLTerminal?.state?.()?.linux?.running ? 'Linux running' : 'Local'; } catch { return 'Local'; } } },
     { id: 'commands', title: 'Commands & Permissions', subtitle: 'Auto-run policy, sandbox and approvals', icon: 'shield', group: 'Tools & runtime', render: sectionCommands, badge: () => PERMISSION_PRESET_LABELS[getPermissionPreset()] || POLICY_LABELS[prefs.permissions.policy] || 'Custom' },
+    { id: 'permissions-center', title: 'Permissions Center', subtitle: 'Mic, camera, notifications and link settings', icon: 'shield', group: 'Tools & runtime', render: sectionPermissionsCenter, badge: () => (typeof Notification !== 'undefined' && Notification.permission === 'granted') ? 'Ready' : 'Check' },
+    { id: 'tools-manager', title: 'Tools Manager', subtitle: 'Installed tools, versions, install & test', icon: 'terminal', group: 'Tools & runtime', render: sectionToolsManager, badge: () => 'Check' },
     { id: 'diagnostics', title: 'Diagnostics & Performance', subtitle: 'Network inspector, metrics and HUD', icon: 'bug', group: 'Tools & runtime', render: sectionDiagnostics, badge: () => prefs.diagnostics.hud ? 'HUD on' : 'Inspector' },
 
     { id: 'backups', title: 'Backups & Restore', subtitle: 'Settings, projects, chats and ZIPs', icon: 'download', group: 'Data & privacy', render: sectionBackups, badge: () => 'Local' },
@@ -1779,6 +1888,8 @@
     body.innerHTML = `<div class="settings-page">${section.render()}</div>`;
     bindGeneric(body);
     mountSection(id, body);
+    if (id === 'permissions-center') refreshPermissionsCenter();
+    if (id === 'tools-manager') { try { document.querySelector('[data-set-action="tools-refresh"]')?.click(); } catch {} }
     $('.settings-scroll', wrap).scrollTop = 0;
   }
 
@@ -1935,6 +2046,66 @@
         render('automations');
         break;
       }
+      case 'perm-mic': {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+          stream.getTracks().forEach((t) => t.stop());
+          const el = document.getElementById('permMicState'); if (el) el.textContent = 'Status: granted';
+          notify('Microphone permission granted');
+        } catch (e) {
+          const el = document.getElementById('permMicState'); if (el) el.textContent = `Status: denied/unavailable (${e?.name || 'error'})`;
+          notify('Microphone permission denied or unavailable');
+        }
+        break;
+      }
+      case 'perm-camera': {
+        try {
+          const stream = await navigator.mediaDevices.getUserMedia({ video: true });
+          stream.getTracks().forEach((t) => t.stop());
+          const el = document.getElementById('permCamState'); if (el) el.textContent = 'Status: granted';
+          notify('Camera permission granted');
+        } catch (e) {
+          const el = document.getElementById('permCamState'); if (el) el.textContent = `Status: denied/unavailable (${e?.name || 'error'})`;
+          notify('Camera permission denied or unavailable');
+        }
+        break;
+      }
+      case 'perm-notif': {
+        try {
+          if (typeof Notification === 'undefined') { notify('Notifications not supported here'); break; }
+          const res = await Notification.requestPermission();
+          const el = document.getElementById('permNotifState'); if (el) el.textContent = `Status: ${res}`;
+          notify(`Notification permission: ${res}`);
+        } catch (e) { notify('Notification permission request failed'); }
+        break;
+      }
+      case 'perm-files': {
+        document.getElementById('aiAttachInput')?.click();
+        notify('Use the file picker to grant/select files');
+        break;
+      }
+      case 'tools-refresh': {
+        const set = (id, v) => { const el=document.getElementById(id); if(el) el.textContent=v; };
+        try {
+          const st = window.PDLHarnesses?.getHarnessStates?.() || [];
+          const by = (id) => st.find((x)=>x.id===id) || null;
+          const map = [['gemini-cli','tool-ver-gemini','gemini'],['codex-cli','tool-ver-codex','codex'],['claude-cli','tool-ver-claude','claude'],['opencode-cli','tool-ver-opencode','opencode'],['agy-cli','tool-ver-agy','agy']];
+          for (const [id, el, name] of map) {
+            const s0 = by(id);
+            set(el, s0 ? `${s0.ready ? 'Ready' : (s0.installed ? 'Installed' : 'Not installed')}${s0.version ? ' · v'+s0.version : ''}` : 'Unknown');
+          }
+          set('tool-ver-node', window.PDLTerminal?.state?.()?.linux?.running ? 'Linux running (check in terminal)' : 'Open terminal to check');
+          set('tool-ver-npm', 'Open terminal to check');
+          set('tool-ver-python3', 'Open terminal to check');
+          set('tool-ver-git', 'Open terminal to check');
+          set('tool-ver-gh', 'Open terminal to check');
+          set('tool-ver-curl', 'Open terminal to check');
+          notify('Tool status refreshed');
+        } catch (e) { notify('Could not refresh tool status'); }
+        break;
+      }
+      case 'open-app-settings': openNativeSettings('app'); break;
+      case 'open-notification-settings': openNativeSettings('notification'); break;
       case 'check-updates': checkUpdates(); break;
       case 'updater-install': window.PDLUpdater?.startInstall?.(); break;
       case 'updater-install-now': window.PDLUpdater?.verifyAndInstall?.(); break;
@@ -1975,16 +2146,73 @@
     const probe = $('#devToolProbe');
     if (!tool) return;
     if (!window.PDLTerminal?.runCommand) { notify('Open the Android APK to install local tools.'); return; }
+
+    // Show progress sheet
+    window.PDLShell?.openSheet?.(`${tool.title} · Install`, `
+      <p class="lede">Installing ${esc(tool.title)} inside Ubuntu/PRoot.</p>
+      <div class="kv"><span>Estimated size</span><span>${esc(tool.size || 'Unknown')}</span></div>
+      <div class="kv"><span>Download / remaining</span><span id="devInstallRemaining">Calculating…</span></div>
+      <div class="kv"><span>Status</span><span id="devInstallStatus">Starting…</span></div>
+      <div class="linux-progress" style="margin-top:10px"><div class="linux-bar"><span id="devInstallBar" style="width:8%"></span></div><p id="devInstallPct">Preparing…</p></div>
+      <pre id="devInstallLog" class="term-out" style="min-height:110px;max-height:220px;margin-top:10px"></pre>
+      <div class="btn-row" style="margin-top:10px"><button type="button" class="btn ghost" id="devInstallClose">Close</button><button type="button" class="btn ghost" id="devInstallOpenTerm">Open terminal</button></div>
+    `);
+    const logEl = document.getElementById('devInstallLog');
+    const statusEl = document.getElementById('devInstallStatus');
+    const remEl = document.getElementById('devInstallRemaining');
+    const pctEl = document.getElementById('devInstallPct');
+    const barEl = document.getElementById('devInstallBar');
+    const append = (t) => { if (!logEl) return; logEl.textContent += String(t||''); logEl.scrollTop = logEl.scrollHeight; };
+    const setStatus = (t) => { if (statusEl) statusEl.textContent = t; if (pctEl) pctEl.textContent = t; };
+    const setBar = (p) => { if (barEl && typeof p==='number') barEl.style.width = Math.max(0,Math.min(100,p)) + '%'; };
+    document.getElementById('devInstallClose')?.addEventListener('click', () => window.PDLShell?.closeSheet?.());
+    document.getElementById('devInstallOpenTerm')?.addEventListener('click', () => { window.PDLShell?.closeSheet?.(); window.PDLTerminal?.openSheet?.(); });
+
     if (probe) probe.textContent = `Installing ${tool.title}… keep Quantum Lab open.`;
     try {
+      // Dry-run size estimate for apt-based installs
+      if (/apt-get\s+install/.test(tool.command)) {
+        setStatus('Calculating download size…'); setBar(10);
+        try {
+          const pkgMatch = tool.command.match(/apt-get\s+install\s+-y\s+(.+)$/);
+          const pkgs = pkgMatch ? pkgMatch[1].trim() : '';
+          if (pkgs) {
+            const dry = await window.PDLTerminal.runCommand(`apt-get update >/dev/null 2>&1; apt-get -s install -y ${pkgs} 2>/dev/null | grep -E "Need to get|After this operation" | tail -n 5`, { echo: false });
+            const out = String(dry?.output || dry?.stdout || dry?.text || '').trim();
+            if (out) {
+              append(out + '\n');
+              const need = out.match(/Need to get\s+([0-9.,]+\s*[kMG]B)/i);
+              const after = out.match(/After this operation,\s+([0-9.,]+\s*[kMG]B)\s+of additional disk space/i);
+              const parts = [];
+              if (need) parts.push(`Download: ${need[1]}`);
+              if (after) parts.push(`Disk needed: ${after[1]}`);
+              if (remEl) remEl.textContent = parts.join(' · ') || out;
+            } else {
+              if (remEl) remEl.textContent = `Estimated ${tool.size || 'unknown'} (exact size unavailable)`;
+            }
+          }
+        } catch { if (remEl) remEl.textContent = `Estimated ${tool.size || 'unknown'}`; }
+      } else {
+        if (remEl) remEl.textContent = `Estimated ${tool.size || 'unknown'} (depends on network/components)`;
+      }
+
+      setStatus(`Installing ${tool.title}…`); setBar(35);
+      append(`\n$ install ${tool.title}\n`);
       const result = await window.PDLTerminal.runCommand(tool.command, { echo: true });
+      append('\n' + String(result?.output || result?.stdout || ''));
       if (result?.code !== 0) throw new Error(`Installer exited with code ${result.code}`);
       prefs.androidDev = prefs.androidDev || { installed: {}, sdkChannel: 'stable' };
       prefs.androidDev.installed = { ...(prefs.androidDev.installed || {}), [tool.id]: true };
       persist();
+      setStatus(`${tool.title} installed.`); setBar(100);
+      if (remEl && remEl.textContent === 'Calculating…') remEl.textContent = `Done (estimated ${tool.size || 'n/a'})`;
       if (probe) probe.textContent = `${tool.title} installed successfully.`;
+      notify(`${tool.title} installed`);
       render('android-dev');
     } catch (error) {
+      setStatus(`Failed: ${error?.message || 'install error'}`);
+      setBar(0);
+      append(`\nError: ${error?.message || error}\n`);
       if (probe) probe.textContent = `Could not install ${tool.title}: ${error?.message || 'terminal error'}`;
       notify(error?.message || `Could not install ${tool.title}`);
     }

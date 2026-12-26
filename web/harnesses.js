@@ -1004,28 +1004,80 @@
     return { text: finalText, reasoning: '', providerId, model: model || 'default' };
   }
 
+  async function getCliVersion(meta) {
+    try {
+      if (!meta) return '';
+      if (meta.pkg) {
+        const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        const res = await runArgvChecked(['npm','ls','-g','--depth=0',pkg,'--json'], { timeoutMs: 15000 });
+        const out = stripAnsi(String(res?.output || '')).trim();
+        const j = JSON.parse(out || '{}');
+        const v = j?.dependencies?.[pkg]?.version || '';
+        if (v) return v;
+      }
+      if (meta.bin) {
+        const bin = assertSafeArg(meta.bin, 'binary', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
+        const res = await runArgvChecked([bin,'--version'], { timeoutMs: 15000 });
+        const line = stripAnsi(String(res?.output || '')).split(/\r?\n/).map((x)=>x.trim()).find(Boolean) || '';
+        const m = line.match(/(\d+\.\d+\.\d+(?:[-+][0-9A-Za-z.-]+)?)/);
+        return m ? m[1] : line.slice(0, 60);
+      }
+    } catch {}
+    return '';
+  }
+
   async function updateHarnessCli(harnessId) {
     const meta = HARNESS_META.find((h) => h.id === harnessId);
     if (!meta) return;
     const nat = native();
     if (!nat) { toast('Install/update is available in the Android APK.'); return; }
-    window.PDLShell?.openSheet(`${meta.name} · Update`, `
-      <p class="lede">Checking and installing latest ${esc(meta.name)} CLI inside PRoot…</p>
-      <div class="linux-progress"><div class="linux-bar"><span id="qlUpdBar" style="width:20%"></span></div><p id="qlUpdStatus">Starting…</p></div>
+    window.PDLShell?.openSheet(`${meta.name} · Install/Update`, `
+      <p class="lede">Installing/updating ${esc(meta.name)} CLI inside PRoot.</p>
+      <div class="kv"><span>Current version</span><span id="qlUpdVerBefore">Checking…</span></div>
+      <div class="kv"><span>Latest/installed</span><span id="qlUpdVerAfter">—</span></div>
+      <div class="linux-progress" style="margin-top:10px"><div class="linux-bar"><span id="qlUpdBar" style="width:8%"></span></div><p id="qlUpdStatus">Starting…</p></div>
+      <p class="set-hint" id="qlUpdMeta">Size/remaining will appear when download starts.</p>
       <pre id="qlUpdLog" class="term-out" style="min-height:110px;max-height:220px;margin-top:10px"></pre>
       <div class="btn-row" style="margin-top:10px"><button type="button" class="btn ghost" id="qlUpdCancel">Cancel</button></div>
     `);
     const logEl = $('#qlUpdLog'); const statusEl = $('#qlUpdStatus'); const barEl = $('#qlUpdBar');
+    const metaEl = $('#qlUpdMeta'); const verBeforeEl = $('#qlUpdVerBefore'); const verAfterEl = $('#qlUpdVerAfter');
     const append = (t) => { if (!logEl) return; logEl.textContent += stripAnsi(t); logEl.scrollTop = logEl.scrollHeight; };
     const set = (m,p) => { if (statusEl) statusEl.textContent = m; if (barEl && typeof p==='number') barEl.style.width = Math.max(0,Math.min(100,p))+'%'; };
+    const setMeta = (m) => { if (metaEl) metaEl.textContent = m; };
     let stream = null;
     $('#qlUpdCancel')?.addEventListener('click', () => { try { stream?.cancel?.(); } catch {} window.PDLShell?.closeSheet?.(); });
     try {
-      await ensureUbuntuReady((m,p)=>set(m,Math.round((p||0)*0.3)));
-      const run = (argv, opts={}) => { stream = streamArgv(argv, { onChunk: (c)=>{ append(c); const pr=parseProgressChunk(c); if(pr?.pct!=null) set(`Downloading… ${Math.round(pr.pct)}% ${pr.speed?pr.speed+'/s':''} ${pr.eta&&pr.eta!=='--:--:--'?'ETA '+pr.eta:''}`.trim(), 30 + pr.pct*0.4); }, timeoutMs: 600000, ...opts }); return stream; };
+      const beforeVer = await getCliVersion(meta);
+      if (verBeforeEl) verBeforeEl.textContent = beforeVer ? `v${beforeVer}` : 'Not installed';
+      await ensureUbuntuReady((m,p)=>set(m,Math.round((p||0)*0.2)));
+      const run = (argv, opts={}) => {
+        stream = streamArgv(argv, {
+          onChunk: (c) => {
+            append(c);
+            const pr = parseProgressChunk(c);
+            if (pr?.pct != null) {
+              const parts = [`Downloading… ${Math.round(pr.pct)}%`];
+              if (pr.received) parts.push(`${pr.received}${pr.total ? ` / ${pr.total}` : ''}`);
+              if (pr.speed) parts.push(`${pr.speed}/s`);
+              if (pr.eta && pr.eta !== '--:--:--') parts.push(`ETA ${pr.eta}`);
+              set(parts.join(' · '), 20 + (pr.pct * 0.5));
+              const metaParts = [];
+              if (pr.received) metaParts.push(`Downloaded: ${pr.received}${pr.total ? ` of ${pr.total}` : ''}`);
+              if (pr.total && pr.received) metaParts.push(`Total: ${pr.total}`);
+              if (pr.speed) metaParts.push(`Speed: ${pr.speed}/s`);
+              if (pr.eta && pr.eta !== '--:--:--') metaParts.push(`Remaining/ETA: ${pr.eta}`);
+              if (metaParts.length) setMeta(metaParts.join(' · '));
+            }
+          },
+          timeoutMs: 600000,
+          ...opts
+        });
+        return stream;
+      };
       if (meta.installUrl) {
         const scriptPath = '/root/.ql-cli-install.sh';
-        set(`Downloading ${meta.name} installer…`, 30);
+        set(`Downloading ${meta.name} installer…`, 25);
         let res = await run(['curl','-fL#','-o',scriptPath, meta.installUrl]);
         if (res.code !== 0) throw new Error(`Download failed (exit ${res.code})`);
         set(`Installing ${meta.name}…`, 75);
@@ -1033,7 +1085,8 @@
         if (res.code !== 0) throw new Error(`Install failed (exit ${res.code})`);
       } else if (meta.pkg) {
         const pkg = assertSafeArg(meta.pkg, 'package', { rejectPercent: true, rejectQuotes: true, maxLength: 1024 });
-        set(`Installing ${meta.name} (npm)…`, 35);
+        set(`Installing ${meta.name} (npm)…`, 30);
+        setMeta(meta.pkg ? `Package: ${meta.pkg}` : 'Preparing…');
         await run(['mkdir','-p','/root/.npm-global','/root/.config']).catch(()=>({}));
         await run(['npm','config','set','prefix','/root/.npm-global']).catch(()=>({}));
         const res = await run(['npm','install','-g', pkg]);
@@ -1041,12 +1094,16 @@
       } else {
         throw new Error('No install source configured for this CLI.');
       }
-      set(`${meta.name} updated/installed.`, 100);
-      toast(`${meta.name} installed/updated`);
+      const afterVer = await getCliVersion(meta);
+      if (verAfterEl) verAfterEl.textContent = afterVer ? `v${afterVer}` : 'Installed';
+      set(`${meta.name} ${beforeVer && afterVer && beforeVer !== afterVer ? `updated (${beforeVer} → ${afterVer})` : (afterVer ? `ready (v${afterVer})` : 'installed/updated')}.`, 100);
+      setMeta(afterVer ? `Version: v${afterVer}${beforeVer && beforeVer !== afterVer ? ` (was v${beforeVer})` : ''}` : 'Installed');
+      toast(`${meta.name} ${afterVer ? `v${afterVer}` : ''} ready`.trim());
       openHarnessesSheet();
     } catch (err) {
       append(`\nError: ${err?.message || err}\n`);
       set(err?.message || 'Update failed', 0);
+      setMeta('Install failed. Check log above.');
     }
   }
 

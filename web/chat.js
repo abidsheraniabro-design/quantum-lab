@@ -1043,6 +1043,29 @@
     box.innerHTML = '';
   }
 
+  function followUpSuggestionsHtml(messages = []) {
+    if (runtime.busy) return '';
+    const last = [...messages].reverse().find((m) => m && m.role === 'assistant' && !m.streaming);
+    if (!last) return '';
+    const text = String(last.text || '');
+    const hasCode = /```/.test(text);
+    const hasError = /\b(error|failed|exception|traceback)\b/i.test(text) || !!last.error;
+    const suggestions = [];
+    if (hasError) suggestions.push(['Fix this error', 'Fix the error above and show the exact steps/commands.']);
+    if (hasCode) suggestions.push(['Explain code', 'Explain the code you just gave.']);
+    if (hasCode) suggestions.push(['Improve code', 'Improve this code and make it cleaner/safer.']);
+    suggestions.push(['Continue', 'Continue.']);
+    suggestions.push(['Make a plan', 'Make a short step-by-step plan for this.']);
+    suggestions.push(['Summarize', 'Summarize the answer in short points.']);
+    const uniq = [];
+    const seen = new Set();
+    for (const [label, prompt] of suggestions) {
+      if (seen.has(label)) continue; seen.add(label); uniq.push([label,prompt]);
+      if (uniq.length >= 4) break;
+    }
+    return `<div class="ai-followups">${uniq.map(([label,prompt]) => `<button type="button" class="ai-suggestion" data-ai-suggest="${esc(prompt)}">${esc(label)}</button>`).join('')}</div>`;
+  }
+
   function renderThread() {
     const log = $('#aiChatLog');
     if (!log) return;
@@ -1069,7 +1092,7 @@
     log.innerHTML = messages.map((message, index) => message.role === 'user'
       ? userMessageHtml(message)
       : assistantMessageHtml(message, index === lastAssistantIndex, session)
-    ).join('');
+    ).join('') + followUpSuggestionsHtml(messages);
     renderThreadFooter();
 
     if (scroll && (nearBottom || runtime.busy)) {
@@ -1090,7 +1113,13 @@
     return `
       <div class="ai-msg user" data-mid="${esc(message.id)}">
         <div class="ai-bubble user-bubble">${escapeText(message.text)}${userAttachmentsHtml(message.attachments)}</div>
-        <div class="ai-meta">${esc(timeLabel(message.at))}</div>
+        <div class="ai-msg-foot user-foot">
+          <span class="ai-meta">${esc(timeLabel(message.at))}</span>
+          <span class="ai-actions">
+            <button type="button" class="ai-mini" data-edit-msg="${esc(message.id)}">Edit</button>
+            <button type="button" class="ai-mini" data-copy-msg="${esc(message.id)}">Copy</button>
+          </span>
+        </div>
       </div>`;
   }
 
@@ -1460,9 +1489,10 @@
     }
   }
 
-  function scrollToBottom() {
+  function scrollToBottom(force = false) {
     const scroll = $('#aiChatScroll');
     if (!scroll) return;
+    if (!force && !runtime.chatPinnedBottom) return;
     scroll.scrollTop = scroll.scrollHeight;
     runtime.chatPinnedBottom = true;
   }
@@ -1564,7 +1594,7 @@
     const notes = [];
     if (agentToolsAvailable()) {
       const names = window.PDLAgentTools.toolDefinitions().map((tool) => tool.name).join(', ');
-      notes.push(`You have project agent tools available: ${names}. Use them when helpful. File paths are confined to the project workspace. Shell/git commands go through permission and dangerous-command gates (dangerous commands always refused). web_fetch is read-only for http(s) URLs. plan_todo stores a local project task plan (use it to break work into steps and track progress). Respect permission/approval results: if a tool result says denied/blocked/error, report it honestly and do not pretend the action happened.`);
+      notes.push(`You have project agent tools available: ${names}. Use them when helpful. File paths are confined to the project workspace. Shell/git commands go through permission and dangerous-command gates (dangerous commands always refused). web_fetch is read-only for http(s) URLs. plan_todo stores a local project task plan (use it to break work into steps and track progress). system_info gives safe local app/runtime/tool/provider status (no secrets). If a needed tool is missing, explain how to install it (or use shell_exec/install_package when appropriate) and then test it. Respect permission/approval results: if a tool result says denied/blocked/error, report it honestly and do not pretend the action happened.`);
     }
     if (browserToolsAvailable()) {
       const names = window.PDLBrowserAgent.toolDefinitions().map((tool) => tool.name).join(', ');
@@ -1671,6 +1701,7 @@
   async function generate(text, { appendUser = true } = {}) {
     if (runtime.busy) return { ok: false, error: 'Still generating. Stop the current response first.' };
     runtime.busy = true;
+    runtime.chatPinnedBottom = true;
     renderComposer();
 
     let target = null;
@@ -1883,6 +1914,10 @@
 
           let toolResult;
           const toolName = String(tc?.name || '');
+          const toolStepKey = `tool_${ev.id}`;
+          const toolDetail = tc.args?.command || tc.args?.url || tc.args?.path || tc.args?.action || tc.args?.package || tc.args?.text || '';
+          upsertProcessStep(assistant, toolStepKey, { label: `Tool: ${toolName}`, status: 'running', detail: clipAction(toolDetail, 60) });
+          schedulePaint();
           const useAgentTool = isAgentToolName(toolName);
           const useBrowserTool = !useAgentTool && browserToolsAvailable();
           if (useAgentTool) {
@@ -1932,6 +1967,15 @@
             ev.status = 'done';
             ev.approval = 'approved';
             ev.resultSummary = summarizeToolResult(toolResult);
+          }
+
+          {
+            const tStepKey = `tool_${ev.id}`;
+            if (ev.status === 'done') markProcessDone(assistant, tStepKey, { detail: clipAction(ev.resultSummary || 'done', 60) });
+            else if (ev.status === 'denied') markProcessError(assistant, tStepKey, { label: `Tool: ${toolName} (denied)`, detail: 'denied by user' });
+            else if (ev.status === 'stopped') markProcessError(assistant, tStepKey, { label: `Tool: ${toolName} (stopped)`, detail: 'stopped' });
+            else markProcessError(assistant, tStepKey, { label: `Tool: ${toolName} (failed)`, detail: clipAction(ev.error || 'failed', 60) });
+            schedulePaint();
           }
 
           loopMessages.push({
@@ -2161,21 +2205,42 @@
         <span class="picker-tier">${provider.isHarness ? 'Sign in' : esc(provider.tierLabel)}</span>
       </button>`;
 
+    let recent = [];
+    try { recent = JSON.parse(localStorage.getItem('ql.chat.recentModels.v1') || '[]'); if (!Array.isArray(recent)) recent = []; } catch { recent = []; }
+    const recentHtml = recent.slice(0,5).map((r) => {
+      const pid = String(r.providerId || ''); const mid = String(r.model || ''); if (!pid || !mid) return '';
+      return `<button type="button" class="picker-model${saved && saved.providerId===pid && saved.model===mid ? ' is-active' : ''}" data-pick-model="${esc(pid)}::${esc(encodeURIComponent(mid))}">
+        <span>${esc(mid)}</span><small>${esc(pid)} · recent</small>
+      </button>`;
+    }).filter(Boolean).join('');
+
     openSheet('Choose model', `
       <p class="lede">Sign in via browser or connect a free API key. Everything stays encrypted on-device.</p>
+      <input id="modelPickerSearch" type="text" placeholder="Search models/providers..." style="width:100%;margin:8px 0 10px;padding:10px 12px;border-radius:10px;border:1px solid var(--line,#333);background:var(--bg2,#111);color:inherit" />
       <button type="button" class="btn primary full" data-open-harnesses style="margin-bottom:12px">AI Logins &amp; Browser Auth (Gmail, Codex, Claude)</button>
+      ${recentHtml ? `<div class="picker-section">Recent</div><div class="picker-models" id="modelPickerRecent">${recentHtml}</div>` : ''}
       <div class="picker-section">Connected providers</div>
-      ${connectedHtml}
+      <div id="modelPickerConnected">${connectedHtml}</div>
       <div class="picker-section">Free providers to connect</div>
-      ${freeProviders.map(providerRow).join('')}
+      <div id="modelPickerFree">${freeProviders.map(providerRow).join('')}</div>
       ${paidProviders.length ? `
         <div class="picker-section">Paid (optional)</div>
-        ${paidProviders.map(providerRow).join('')}` : ''}
+        <div id="modelPickerPaid">${paidProviders.map(providerRow).join('')}</div>` : ''}
       <button type="button" class="btn ghost full" data-open-providers>Manage all providers &amp; keys</button>
     `);
 
     const body = $('#sheetBody');
     if (!body) return;
+    const search = body.querySelector('#modelPickerSearch');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        body.querySelectorAll('.picker-model, .picker-connect, .picker-group').forEach((el) => {
+          const txt = String(el.textContent || '').toLowerCase();
+          el.style.display = !q || txt.includes(q) ? '' : 'none';
+        });
+      });
+    }
     body.onclick = async (event) => {
       if (event.target.closest('[data-open-harnesses]')) {
         window.QLHarnesses?.openHarnessesSheet?.();
@@ -2208,6 +2273,13 @@
         const [providerId, encodedModel] = pick.dataset.pickModel.split('::');
         const model = decodeURIComponent(encodedModel || '');
         window.PDLProviders.saveChatModel(providerId, model);
+        try {
+          const key = 'ql.chat.recentModels.v1';
+          let rec = JSON.parse(localStorage.getItem(key) || '[]');
+          if (!Array.isArray(rec)) rec = [];
+          rec = [{ providerId, model, at: Date.now() }, ...rec.filter((r) => !(r && r.providerId === providerId && r.model === model))].slice(0, 8);
+          localStorage.setItem(key, JSON.stringify(rec));
+        } catch {}
         closeSheet();
         toast(`${providerLabel(providerId)} · ${model}`);
         render();
@@ -2278,6 +2350,16 @@
     `);
     const body = $('#sheetBody');
     if (!body) return;
+    const search = body.querySelector('#modelPickerSearch');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        body.querySelectorAll('.picker-model, .picker-connect, .picker-group').forEach((el) => {
+          const txt = String(el.textContent || '').toLowerCase();
+          el.style.display = !q || txt.includes(q) ? '' : 'none';
+        });
+      });
+    }
     body.onclick = (event) => {
       const button = event.target.closest('[data-reasoning-level]');
       if (!button) return;
@@ -2303,6 +2385,16 @@
     `);
     const body = $('#sheetBody');
     if (!body) return;
+    const search = body.querySelector('#modelPickerSearch');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        body.querySelectorAll('.picker-model, .picker-connect, .picker-group').forEach((el) => {
+          const txt = String(el.textContent || '').toLowerCase();
+          el.style.display = !q || txt.includes(q) ? '' : 'none';
+        });
+      });
+    }
     body.onclick = (event) => {
       const button = event.target.closest('[data-quick-prompt]');
       if (!button) return;
@@ -2360,6 +2452,16 @@
 
     const body = $('#sheetBody');
     if (!body) return;
+    const search = body.querySelector('#modelPickerSearch');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        body.querySelectorAll('.picker-model, .picker-connect, .picker-group').forEach((el) => {
+          const txt = String(el.textContent || '').toLowerCase();
+          el.style.display = !q || txt.includes(q) ? '' : 'none';
+        });
+      });
+    }
     body.onclick = (event) => {
       const open = event.target.closest('[data-open-session]');
       if (open) {
@@ -2520,6 +2622,16 @@
 
     const body = $('#sheetBody');
     if (!body) return;
+    const search = body.querySelector('#modelPickerSearch');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = String(search.value || '').trim().toLowerCase();
+        body.querySelectorAll('.picker-model, .picker-connect, .picker-group').forEach((el) => {
+          const txt = String(el.textContent || '').toLowerCase();
+          el.style.display = !q || txt.includes(q) ? '' : 'none';
+        });
+      });
+    }
     body.onclick = (event) => {
       const attach = event.target.closest('[data-attach-project]');
       if (!attach) return;
@@ -2588,9 +2700,29 @@
 
     window.PDLChatUI?.initCopy?.(document);
 
+    const handleSuggest = (e) => {
+      const btn = e.target.closest('[data-ai-suggest]');
+      if (!btn) return false;
+      const text = String(btn.dataset.aiSuggest || '');
+      const input = $('#aiChatInput');
+      if (!input) return true;
+      input.value = text;
+      autoGrow(input);
+      input.focus();
+      if (!text.trimEnd().endsWith(':')) submit();
+      return true;
+    };
+    document.getElementById('aiSuggestions')?.addEventListener('click', handleSuggest);
+
     $('#aiChatSend')?.addEventListener('click', submit);
     $('#aiChatInput')?.addEventListener('keydown', handleInputKey);
     $('#aiChatInput')?.addEventListener('input', (event) => autoGrow(event.target));
+    $('#aiChatScroll')?.addEventListener('scroll', () => {
+      const scroll = $('#aiChatScroll');
+      if (!scroll) return;
+      const nearBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 120;
+      runtime.chatPinnedBottom = nearBottom;
+    }, { passive: true });
     $('#aiModelPill')?.addEventListener('click', openModelPicker);
     $('#aiComposerModel')?.addEventListener('click', openModelPicker);
     $('#aiPlanBtn')?.addEventListener('click', () => {
@@ -2750,13 +2882,38 @@
     });
 
     $('#aiChatLog')?.addEventListener('click', async (event) => {
+      const suggest = event.target.closest('[data-ai-suggest]');
+      if (suggest) {
+        const text = String(suggest.dataset.aiSuggest || '');
+        const input = $('#aiChatInput');
+        if (input) { input.value = text; autoGrow(input); input.focus(); if (!text.trimEnd().endsWith(':')) submit(); }
+        return;
+      }
       const copy = event.target.closest('[data-copy-msg]');
       if (copy) {
         const session = active();
         const message = session?.messages.find((m) => m.id === copy.dataset.copyMsg);
         if (!message) return;
         const ok = await window.PDLChatUI?.copyText?.(message.text);
-        toast(ok ? 'Copied response' : 'Copy failed');
+        toast(ok ? 'Copied' : 'Copy failed');
+        return;
+      }
+      const edit = event.target.closest('[data-edit-msg]');
+      if (edit) {
+        if (runtime.busy) { toast('Stop the current response first'); return; }
+        const session = active();
+        const idx = session?.messages.findIndex((m) => m.id === edit.dataset.editMsg && m.role === 'user') ?? -1;
+        if (idx < 0) return;
+        const msg = session.messages[idx];
+        const input = $('#aiChatInput');
+        if (input) { input.value = msg.text || ''; autoGrow(input); input.focus(); }
+        // Remove this user message and the next assistant response (if any) so user can resend cleanly.
+        const next = session.messages[idx + 1];
+        const removeCount = (next && next.role === 'assistant') ? 2 : 1;
+        session.messages.splice(idx, removeCount);
+        touch(session);
+        saveSessions();
+        render();
         return;
       }
       const regen = event.target.closest('[data-regen]');

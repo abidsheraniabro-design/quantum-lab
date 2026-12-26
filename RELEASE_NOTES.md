@@ -1,9 +1,21 @@
 # Release notes
 
+## [1.7.7] — 2026-12-26
+
+- AI chat UX: smarter auto-scroll (no jump when reading up), follow-up suggestion chips after replies, user message Edit/Copy actions, and more empty-state quick suggestions (including "Check system").
+- Process Expo: tool-call steps now shown live in the process timeline (running/done/error/denied/stopped) with detail.
+- Model picker: search + recent models.
+- Agent: new `system_info` tool (safe app/runtime/tool/provider/CLI status, no secrets) and better tool guidance in chat prompt.
+- Android Dev Tools: separate install buttons for Java (JDK 17), Kotlin, Gradle, Build essentials, Android SDK, Flutter SDK (+ existing React Native/C/C++/Python/Web). Install sheet shows estimated size and apt dry-run download/disk-remaining info.
+- Permissions Center (Settings): mic/camera/notification status + request actions, files picker shortcut, link open mode setting, Android app/notification settings shortcuts.
+- Tools Manager (Settings): quick view/refresh for system tools and AI CLI versions/status.
+- Android launcher icon fix: transparent background applied to Android mipmap/adaptive icon resources (pink background removed).
+- Includes v1.7.6 process expo timeline and transparent PWA icon updates.
+
 ## [1.7.6] — 2026-12-26
 
 - Process Expo (AntiGem-style): live collapsible process timeline in assistant messages (Preparing context → Waiting for first token → Thinking/Writing/Tool → Done/Error) with ticking elapsed time, so long waits no longer feel blank.
-- App icon: removed pink background (transparent), kept pyramid front.
+- App icon: removed pink background (transparent) for web/PWA icons, kept pyramid front.
 
 ## [1.7.5] — 2026-12-26
 

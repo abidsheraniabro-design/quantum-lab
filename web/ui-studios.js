@@ -74,10 +74,15 @@
             <label for="wizCat">Category</label>
             <select id="wizCat" name="type">${catOpts}</select>
           </div>
-          <div class="field">
-            <label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px">
-              <input type="checkbox" id="wizBlank" style="width:16px;height:16px" /> Start completely blank (empty folder)
-            </label>
+          <div class="field"><label for="wizStarter">Starter template</label>
+            <select id="wizStarter">
+              <option value="blank">Blank</option>
+              <option value="html">HTML/CSS/JS web app</option>
+              <option value="android-kotlin">Android (Kotlin + Gradle)</option>
+              <option value="android-java">Android (Java + Gradle)</option>
+              <option value="flutter">Flutter app</option>
+              <option value="python">Python script</option>
+            </select>
           </div>
           <div class="btn-row">
             <button type="button" class="btn ghost" data-close-sheet>Cancel</button>
@@ -88,28 +93,63 @@
     `);
 
     const body = $('#wizBody');
+    const seedProjectTemplate = async (projectId, starter, name) => {
+      const w = (p, c) => window.PDLVault.writeProjectFile(projectId, p, c, { source: 'wizard' });
+      const safe = String(name || 'MyApp').replace(/[^A-Za-z0-9 _-]/g, '').trim() || 'MyApp';
+      const pkg = 'com.quantumlab.' + safe.toLowerCase().replace(/[^a-z0-9]+/g, '');
+      if (starter === 'html') {
+        await w('index.html', `<!doctype html>\n<html><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>${safe}</title><link rel="stylesheet" href="style.css"></head><body>\n  <main class="app"><h1>${safe}</h1><p>Built in Quantum Lab.</p><button id="btn">Tap me</button></main>\n  <script src="app.js"></script>\n</body></html>\n`);
+        await w('style.css', `body{font-family:system-ui,sans-serif;margin:0;padding:24px;background:#0b0f14;color:#e7eef7}.app{max-width:720px;margin:0 auto}button{padding:10px 14px;border-radius:10px;border:0;background:#3ddc97;color:#062016;font-weight:700}\n`);
+        await w('app.js', `document.getElementById('btn')?.addEventListener('click',()=>alert('Hello from ${safe}!'));\n`);
+        await w('README.md', `# ${safe}\n\nHTML/CSS/JS starter created in Quantum Lab.\n`);
+      } else if (starter === 'android-kotlin') {
+        await w('settings.gradle.kts', `pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = "${safe}"\ninclude(":app")\n`);
+        await w('build.gradle.kts', `plugins { id("com.android.application") version "8.5.2" apply false; id("org.jetbrains.kotlin.android") version "1.9.24" apply false }\n`);
+        await w('gradle.properties', `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nkotlin.code.style=official\nandroid.nonTransitiveRClass=true\n`);
+        await w('app/build.gradle.kts', `plugins { id("com.android.application"); id("org.jetbrains.kotlin.android") }\nandroid {\n  namespace = "${pkg}"\n  compileSdk = 35\n  defaultConfig { applicationId = "${pkg}"; minSdk = 24; targetSdk = 35; versionCode = 1; versionName = "1.0" }\n  buildTypes { release { isMinifyEnabled = false } }\n  compileOptions { sourceCompatibility = JavaVersion.VERSION_17; targetCompatibility = JavaVersion.VERSION_17 }\n  kotlinOptions { jvmTarget = "17" }\n}\ndependencies { implementation("androidx.core:core-ktx:1.13.1"); implementation("androidx.appcompat:appcompat:1.7.0"); implementation("com.google.android.material:material:1.12.0") }\n`);
+        await w('app/src/main/AndroidManifest.xml', `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n  <application android:label="${safe}" android:theme="@style/Theme.Material3.DayNight.NoActionBar">\n    <activity android:name=".MainActivity" android:exported="true">\n      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n    </activity>\n  </application>\n</manifest>\n`);
+        await w('app/src/main/java/' + pkg.replace(/\./g,'/') + '/MainActivity.kt', `package ${pkg}\n\nimport android.os.Bundle\nimport android.widget.TextView\nimport androidx.appcompat.app.AppCompatActivity\n\nclass MainActivity : AppCompatActivity() {\n  override fun onCreate(savedInstanceState: Bundle?) {\n    super.onCreate(savedInstanceState)\n    val tv = TextView(this)\n    tv.text = "Hello from ${safe}"\n    tv.textSize = 22f\n    setContentView(tv)\n  }\n}\n`);
+        await w('README.md', `# ${safe}\n\nKotlin Android starter (Gradle).\n\n## Build\n- Open in Android Studio / build with Gradle\n- Or push to GitHub and use Actions workflow\n`);
+      } else if (starter === 'android-java') {
+        await w('settings.gradle', `pluginManagement { repositories { google(); mavenCentral(); gradlePluginPortal() } }\ndependencyResolutionManagement { repositoriesMode.set(RepositoriesMode.FAIL_ON_PROJECT_REPOS); repositories { google(); mavenCentral() } }\nrootProject.name = "${safe}"\ninclude ':app'\n`);
+        await w('build.gradle', `plugins { id 'com.android.application' version '8.5.2' apply false }\n`);
+        await w('gradle.properties', `org.gradle.jvmargs=-Xmx2048m -Dfile.encoding=UTF-8\nandroid.useAndroidX=true\nandroid.nonTransitiveRClass=true\n`);
+        await w('app/build.gradle', `plugins { id 'com.android.application' }\nandroid {\n  namespace '${pkg}'\n  compileSdk 35\n  defaultConfig { applicationId '${pkg}'; minSdk 24; targetSdk 35; versionCode 1; versionName "1.0" }\n  buildTypes { release { minifyEnabled false } }\n  compileOptions { sourceCompatibility JavaVersion.VERSION_17; targetCompatibility JavaVersion.VERSION_17 }\n}\ndependencies { implementation 'androidx.appcompat:appcompat:1.7.0'; implementation 'com.google.android.material:material:1.12.0' }\n`);
+        await w('app/src/main/AndroidManifest.xml', `<manifest xmlns:android="http://schemas.android.com/apk/res/android">\n  <application android:label="${safe}" android:theme="@style/Theme.Material3.DayNight.NoActionBar">\n    <activity android:name=".MainActivity" android:exported="true">\n      <intent-filter><action android:name="android.intent.action.MAIN"/><category android:name="android.intent.category.LAUNCHER"/></intent-filter>\n    </activity>\n  </application>\n</manifest>\n`);
+        await w('app/src/main/java/' + pkg.replace(/\./g,'/') + '/MainActivity.java', `package ${pkg};\n\nimport android.os.Bundle;\nimport android.widget.TextView;\nimport androidx.appcompat.app.AppCompatActivity;\n\npublic class MainActivity extends AppCompatActivity {\n  @Override\n  protected void onCreate(Bundle savedInstanceState) {\n    super.onCreate(savedInstanceState);\n    TextView tv = new TextView(this);\n    tv.setText("Hello from ${safe}");\n    tv.setTextSize(22f);\n    setContentView(tv);\n  }\n}\n`);
+        await w('README.md', `# ${safe}\n\nJava Android starter (Gradle).\n\n## Build\n- Open in Android Studio / build with Gradle\n- Or push to GitHub and use Actions workflow\n`);
+      } else if (starter === 'flutter') {
+        await w('pubspec.yaml', `name: ${safe.toLowerCase().replace(/[^a-z0-9_]+/g,'_')}\ndescription: A Flutter starter created in Quantum Lab.\npublish_to: 'none'\nversion: 1.0.0+1\n\nenvironment:\n  sdk: '>=3.3.0 <4.0.0'\n\ndependencies:\n  flutter:\n    sdk: flutter\n  cupertino_icons: ^1.0.8\n\ndev_dependencies:\n  flutter_test:\n    sdk: flutter\n  flutter_lints: ^4.0.0\n\nflutter:\n  uses-material-design: true\n`);
+        await w('lib/main.dart', `import 'package:flutter/material.dart';\n\nvoid main() => runApp(const MyApp());\n\nclass MyApp extends StatelessWidget {\n  const MyApp({super.key});\n  @override\n  Widget build(BuildContext context) {\n    return MaterialApp(\n      home: Scaffold(\n        appBar: AppBar(title: const Text('${safe}')),\n        body: const Center(child: Text('Hello from ${safe}')),\n      ),\n    );\n  }\n}\n`);
+        await w('README.md', `# ${safe}\n\nFlutter starter created in Quantum Lab.\n\n## Run/build\n- flutter pub get\n- flutter run\n- flutter build apk\n`);
+      } else if (starter === 'python') {
+        await w('main.py', `def main():\n    print("Hello from ${safe}")\n\nif __name__ == "__main__":\n    main()\n`);
+        await w('README.md', `# ${safe}\n\nPython starter created in Quantum Lab.\n`);
+      } else {
+        await w('README.md', `# ${safe}\n`, { source: 'wizard' });
+      }
+    };
+
     const bindTemplate = () => {
       $('#wizTemplateForm')?.addEventListener('submit', async (e) => {
         e.preventDefault();
         const name = $('#wizName').value.trim();
         if (!name) return;
         const type = $('#wizCat').value;
-        const blank = $('#wizBlank').checked;
+        const starter = $('#wizStarter')?.value || ($('#wizBlank')?.checked ? 'blank' : 'blank');
         const project = {
           id: `p_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`,
           name,
           type,
           createdAt: Date.now(),
           updatedAt: Date.now(),
-          seededAt: blank ? Date.now() : undefined,
+          seededAt: Date.now(),
           status: 'draft'
         };
         const list = window.PDLVault.loadProjects();
         list.unshift(project);
         window.PDLVault.saveProjects(list);
-        if (blank) {
-          await window.PDLVault.writeProjectFile(project.id, 'README.md', `# ${name}\n`, { source: 'wizard' });
-        }
+        await seedProjectTemplate(project.id, starter, name);
         window.PDLVault.saveSettings({ lastProject: project.id });
         window.dispatchEvent(new CustomEvent('pdl:refresh-projects'));
         closeSheet();
@@ -130,7 +170,16 @@
           <form id="wizTemplateForm">
             <div class="field"><label for="wizName">Project Name</label><input id="wizName" maxlength="60" placeholder="e.g. Habit Tracker" required /></div>
             <div class="field"><label for="wizCat">Category</label><select id="wizCat">${catOpts}</select></div>
-            <div class="field"><label style="display:flex;align-items:center;gap:8px;text-transform:none;font-size:12.5px"><input type="checkbox" id="wizBlank" style="width:16px;height:16px" /> Blank project</label></div>
+            <div class="field"><label for="wizStarter">Starter template</label>
+              <select id="wizStarter">
+                <option value="blank">Blank</option>
+                <option value="html">HTML/CSS/JS web app</option>
+                <option value="android-kotlin">Android (Kotlin + Gradle)</option>
+                <option value="android-java">Android (Java + Gradle)</option>
+                <option value="flutter">Flutter app</option>
+                <option value="python">Python script</option>
+              </select>
+            </div>
             <div class="btn-row"><button type="button" class="btn ghost" data-close-sheet>Cancel</button><button type="submit" class="btn primary">Create Project</button></div>
           </form>`;
         bindTemplate();
