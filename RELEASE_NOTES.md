@@ -1,5 +1,10 @@
 # Release notes
 
+## [1.7.6] — 2026-12-26
+
+- Process Expo (AntiGem-style): live collapsible process timeline in assistant messages (Preparing context → Waiting for first token → Thinking/Writing/Tool → Done/Error) with ticking elapsed time, so long waits no longer feel blank.
+- App icon: removed pink background (transparent), kept pyramid front.
+
 ## [1.7.5] — 2026-12-26
 
 - Memory across chats: global + per-project scoped memories (pinned, auto-capture summaries, manual Remember) injected into system prompts; Settings Memory manager supports scope, pin/unpin, and clear global/all.

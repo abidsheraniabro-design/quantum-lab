@@ -623,6 +623,74 @@
     return 'Waiting for model…';
   }
 
+  function processNow() { return Date.now(); }
+
+  function ensureProcess(assistant) {
+    if (!assistant) return null;
+    if (!Array.isArray(assistant.processSteps)) assistant.processSteps = [];
+    return assistant.processSteps;
+  }
+
+  function upsertProcessStep(assistant, key, patch = {}) {
+    const steps = ensureProcess(assistant);
+    if (!steps) return null;
+    let step = steps.find((s) => s && s.key === key);
+    if (!step) {
+      step = { key, label: patch.label || key, status: 'pending', at: processNow(), startedAt: null, endedAt: null, detail: '' };
+      steps.push(step);
+    }
+    Object.assign(step, patch);
+    if (step.status === 'running' && !step.startedAt) step.startedAt = processNow();
+    if ((step.status === 'done' || step.status === 'error') && !step.endedAt) step.endedAt = processNow();
+    return step;
+  }
+
+  function markProcessDone(assistant, key, patch = {}) {
+    return upsertProcessStep(assistant, key, { ...patch, status: 'done' });
+  }
+
+  function markProcessRunning(assistant, key, patch = {}) {
+    return upsertProcessStep(assistant, key, { ...patch, status: 'running' });
+  }
+
+  function markProcessError(assistant, key, patch = {}) {
+    return upsertProcessStep(assistant, key, { ...patch, status: 'error' });
+  }
+
+  function processStepDuration(step) {
+    if (!step) return 0;
+    const start = step.startedAt || step.at || 0;
+    const end = step.endedAt || (step.status === 'running' ? processNow() : 0);
+    return start && end ? Math.max(0, end - start) : 0;
+  }
+
+  function processHtml(message) {
+    const steps = Array.isArray(message?.processSteps) ? message.processSteps : [];
+    if (!steps.length) return '';
+    const busy = !!message.streaming;
+    const total = (() => {
+      const start = steps[0]?.at || message?.startedAt || 0;
+      const end = message?.durationMs ? (start + message.durationMs) : (busy ? processNow() : (steps[steps.length - 1]?.endedAt || start));
+      return start ? Math.max(0, end - start) : 0;
+    })();
+    const icon = (status) => status === 'done' ? '✓' : status === 'running' ? '●' : status === 'error' ? '✕' : '○';
+    const rows = steps.map((step) => {
+      const ms = processStepDuration(step);
+      const showMs = ms || step.status === 'running';
+      const msText = showMs ? ` <span class="ai-proc-ms">${esc(formatDuration(ms))}</span>` : '';
+      const detail = step.detail ? ` <span class="ai-proc-detail">${esc(step.detail)}</span>` : '';
+      return `<div class="ai-proc-step is-${esc(step.status || 'pending')}" data-process-step="${esc(step.key)}"><span class="ai-proc-icon">${icon(step.status)}</span><span class="ai-proc-label">${esc(step.label || step.key)}</span>${detail}${msText}</div>`;
+    }).join('');
+    const lastRunning = [...steps].reverse().find((s) => s.status === 'running');
+    const summary = busy
+      ? `Process · ${esc(lastRunning?.label || 'Working…')} · ${esc(formatDuration(total || (processNow() - (message?.startedAt || processNow()))))}`
+      : `Process · ${steps.some((s)=>s.status==='error') ? 'finished with issues' : 'done'} · ${esc(formatDuration(total || 0))}`;
+    return `<details class="ai-process" data-process ${busy ? '' : ''}>
+      <summary><span class="ai-process-dot ${busy ? 'is-live' : ''}"></span><span class="ai-process-summary">${summary}</span><span class="ai-process-caret">▸</span></summary>
+      <div class="ai-process-body">${rows}</div>
+    </details>`;
+  }
+
   function workingState() {
     const session = active();
     const assistant = activeAssistant(session);
@@ -689,6 +757,26 @@
       </details>`;
   }
 
+  function tickLiveProcess() {
+    const session = active();
+    const assistant = activeAssistant(session);
+    if (!assistant || !assistant.streaming) return;
+    const steps = Array.isArray(assistant.processSteps) ? assistant.processSteps : [];
+    if (!steps.length) return;
+    const total = Math.max(0, Date.now() - (assistant.startedAt || Date.now()));
+    const lastRunning = [...steps].reverse().find((s) => s.status === 'running');
+    const summary = `Process · ${lastRunning?.label || 'Working…'} · ${formatDuration(total)}`;
+    const el = document.querySelector?.(`[data-mid="${assistant.id}"] [data-process] .ai-process-summary`);
+    if (el) el.textContent = summary;
+    // update running step durations
+    steps.forEach((step) => {
+      if (!step || step.status !== 'running') return;
+      const ms = processStepDuration(step);
+      const msEl = document.querySelector?.(`[data-mid="${assistant.id}"] [data-process-step="${step.key}"] .ai-proc-ms`);
+      if (msEl) msEl.textContent = formatDuration(ms);
+    });
+  }
+
   function tickLiveReasoningLabels() {
     const session = active();
     const assistant = activeAssistant(session);
@@ -719,6 +807,7 @@
         if (timeEl) timeEl.textContent = `◷ ${formatDuration(Date.now() - (assistant.startedAt || Date.now()))}`;
       } catch { /* ignore */ }
       try { tickLiveReasoningLabels(); } catch { /* ignore */ }
+      try { tickLiveProcess(); } catch { /* ignore */ }
     }
   }
 
@@ -1219,6 +1308,7 @@
           <span class="ai-avatar">AI</span>
           <span class="ai-model">${esc(modelName)}${switchedNote}</span>
         </div>
+        ${processHtml(message)}
         ${tools}
         ${reasoning}
         <div class="ai-bubble md" data-bubble>${body}${error}</div>
@@ -1640,6 +1730,7 @@
       toolEvents: []
     };
     session.messages.push(assistant);
+    upsertProcessStep(assistant, 'prepare', { label: 'Preparing context', status: 'running', detail: target.model || target.providerId || '' });
     saveSessions();
     render();
     scrollToBottom();
@@ -1662,6 +1753,8 @@
     const thinkingEnabled = runtime.prefs.thinking !== false;
     const compressedContext = contextMemoryBlock(session);
     let limitReached = false;
+    markProcessDone(assistant, 'prepare', { detail: [runtime.projectId ? 'project context' : null, window.PDLMemory?.list?.()?.length ? 'memory' : null].filter(Boolean).join(' · ') || 'ready' });
+    upsertProcessStep(assistant, 'connect', { label: 'Waiting for first token', status: 'running', detail: `${providerLabel(target.providerId)} · ${target.model || ''}` });
 
     try {
       for (let round = 0; round < MAX_TOOL_ROUNDS; round += 1) {
@@ -1688,6 +1781,11 @@
           signal: runtime.abort.signal,
           onDelta: (piece, meta = {}) => {
             if (!piece) return;
+            // Process expo: first incoming delta means connection is alive.
+            const procConnect = (assistant.processSteps || []).find((s) => s.key === 'connect');
+            if (procConnect && procConnect.status === 'running') {
+              markProcessDone(assistant, 'connect', { detail: `${providerLabel(target.providerId)} · ${target.model || ''}` });
+            }
             if (meta.reasoning) {
               if (thinkingEnabled) {
                 const hadOpen = !!(assistant.reasoningSegments && assistant.reasoningSegments.length && assistant.reasoningSegments[assistant.reasoningSegments.length - 1].open);
@@ -1695,11 +1793,15 @@
                   roundThoughtStarted = true;
                   assistant.thoughts = (Number(assistant.thoughts) || 0) + 1;
                 }
+                markProcessRunning(assistant, 'thinking', { label: 'Thinking', detail: 'live reasoning' });
                 appendReasoningDelta(assistant, piece);
               }
             } else {
               // Answer/text delta: close any open thinking segment (auto-collapse).
               if (thinkingEnabled) closeReasoningSegment(assistant, { forceCollapse: true });
+              const thinkStep = (assistant.processSteps || []).find((st) => st.key === 'thinking' && st.status === 'running');
+              if (thinkStep) markProcessDone(assistant, 'thinking', { detail: `${assistant.thoughts || 1} thought${(assistant.thoughts || 1) === 1 ? '' : 's'}` });
+              markProcessRunning(assistant, 'writing', { label: 'Writing response' });
               if (!roundDelta && textBeforeRound) {
                 assistant.text += '\n\n';
                 separatorAdded = true;
@@ -1885,13 +1987,28 @@
     stopWorkingTimer();
     // Close any open thinking segment and auto-collapse (unless user toggled).
     try { finalizeReasoningSegments(assistant); } catch { /* ignore */ }
+    const endedAtNow = Date.now();
+    if (assistant.durationMs == null) {
+      assistant.durationMs = Math.max(0, endedAtNow - (assistant.startedAt || endedAtNow));
+    }
+    try {
+      const steps = Array.isArray(assistant.processSteps) ? assistant.processSteps : [];
+      for (const st of steps) {
+        if (st && st.status === 'running') {
+          if (st.key === 'writing' && assistant.text) markProcessDone(assistant, 'writing', { detail: 'response ready' });
+          else if (st.key === 'thinking') markProcessDone(assistant, 'thinking', { detail: `${assistant.thoughts || 0} thought${(assistant.thoughts || 0) === 1 ? '' : 's'}` });
+          else if (st.key === 'connect') markProcessDone(assistant, 'connect', { detail: assistant.text || assistant.reasoning ? 'connected' : 'no response' });
+          else if (stopped) markProcessError(assistant, st.key, { detail: 'stopped' });
+          else markProcessDone(assistant, st.key);
+        }
+      }
+      if (assistant.error && !stopped) upsertProcessStep(assistant, 'done', { label: 'Error', status: 'error', detail: String(assistant.error).slice(0, 60) });
+      else if (stopped) upsertProcessStep(assistant, 'done', { label: 'Stopped', status: 'error', detail: formatDuration(assistant.durationMs || 0) });
+      else upsertProcessStep(assistant, 'done', { label: 'Done', status: 'done', detail: formatDuration(assistant.durationMs || 0) });
+    } catch { /* ignore */ }
     assistant.streaming = false;
     assistant.stopped = !!stopped;
     assistant.at = Date.now();
-    if (assistant.durationMs == null) {
-      const endedAt = Date.now();
-      assistant.durationMs = Math.max(0, endedAt - (assistant.startedAt || endedAt));
-    }
     if (assistant.provider || assistant.model) {
       assistant.contextUsage = contextUsage({ providerId: assistant.provider, model: assistant.model }, session);
     }

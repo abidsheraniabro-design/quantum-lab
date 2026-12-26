@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.5';
+  const APP_VERSION = '1.7.6';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1489,6 +1489,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.7.6', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline shows waiting/thinking/writing/tool steps with elapsed time (no more blank waits). App icon background made transparent (pyramid kept).'],
       ['1.7.5', 'NEW', 'Memory scope, update UX, agent power-ups & local automations', 'Global + per-project persistent memory (scoped, pinned, auto-capture) injected into prompts with Settings management. Real update-available UX (version compare, status/changelog, boot check toast). New agent tools: git (safe shell-gated), web_fetch (read-only http(s), private-URL blocked), plan_todo (local per-project plan). Local automations/reminders scheduler (runs while app is open).'],
       ['1.7.4', 'NEW', 'Live thinking, browser action audit & safer CLI permission gate', 'Live streaming thinking/reasoning with elapsed/char counter and multi-segment collapsible blocks; browser tool actions audited; Allow all no longer auto-denies safe CLI tool requests (dangerous commands still blocked).'],
       ['1.7.3', 'FIX', 'Real CLI status, sign-in paste detection & on-demand update/uninstall', 'Real installed/ready CLI state, auto-detected paste mode for remote-callback OAuth URLs, and on-demand CLI update/uninstall in PRoot (no APK-bundled binaries).'],

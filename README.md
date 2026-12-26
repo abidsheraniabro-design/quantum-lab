@@ -2,9 +2,9 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.7.5)
+## Current status (v1.7.6)
 
-> v1.7.5 is the current release target on `main`: global + per-project persistent memory (scoped/pinned/auto-capture) injected into prompts, real update-available UX (version compare + changelog + boot toast), agent power-ups (`git`, `web_fetch`, `plan_todo`) with the existing safety/permission gates, and local automations/reminders (in-app scheduler, no server). v1.7.4 added live streaming thinking/reasoning plus browser action audit and safer CLI permission gating. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.7.6 is the current release target on `main`: adds AntiGem-style live Process Expo (collapsible step/timer timeline so waits are never blank) and transparent app icon background (pyramid kept). v1.7.5 added global+project memory, real update UX, agent tools (git/web_fetch/plan_todo), and local automations/reminders. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
 
 ### Memory, updates, agent tools & automations (v1.7.5)
 
