@@ -11,7 +11,7 @@ An AI-powered software development laboratory for Android — streaming AI chat,
 - **Codex exec invocation fixed (verified)** — `server/cli-adapter.mjs` builds codex as `codex exec --json --skip-git-repo-check -C <cwd> [-m <model>] <prompt>` (flags verified against `codex exec --help`, codex-cli 0.170.0: `--skip-git-repo-check` = "Allow running Codex outside a Git repository", `-C <DIR>` = working root). Prompt is passed as a positional arg (not `-` stdin) to avoid the "Reading additional input from stdin. Close stdin to start the turn." stall; the bridge still pipes and closes stdin. `server/cli-bridge.mjs` passes workspace cwd through to the adapter and spawn.
 - **Other adapters checked** — `opencode`/`gemini` per-prompt already pass prompt as arg and the bridge closes stdin; `claude` uses the long-lived stream-json session (stdin intentionally kept open). No agy/dsh adapter (intentional).
 
-### Browser action audit & CLI bridge permission gating (v1.7.3)
+### Browser action audit & CLI bridge permission gating (v1.7.4)
 
 - **Browser action audit** — every browser tool call (`navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`) records an audit entry via `PDLVault.logAudit` (event `browser.<tool>`, status `done`/`blocked`/`denied`/`error`, plus url/selector/text details); session start/stop record `browser.session`; invalid/unknown tool calls are audited as blocked.
 - **Thinking segment UX** — reasoning deltas accumulate into per-message thinking segments (live while streaming, auto-closed at tool-call/final boundaries), each collapsible with a preview, capped at 16000 chars, with manual toggle persistence (`keepThinkingExpanded` pref).

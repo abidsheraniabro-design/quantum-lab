@@ -6,6 +6,7 @@
 - Multiple reasoning segments per turn (thinking → tool → thinking → answer), each collapsible with preview; auto-collapses to `Thought for Xs · Y chars · tap to view` on answer/end; persists collapsed across reload.
 - Working strip shows latest thinking line when no tool is running.
 - Thinking OFF hides/does not request reasoning; non-reasoning models show no fake block.
+- Browser tool action audit: every browser tool call (navigate, screenshot, click, type, readText, waitFor, back, close) and session start/stop now write an audit entry via PDLVault.logAudit.
 - Fix: Allow all ON no longer auto-denies safe CLI tool requests; dangerous commands/paths always blocked with clear `Blocked: ...` (no misleading "user rejected" prompt path).
 - Not verified: real-device live streaming feel/long reasoning performance; real CLI reasoning streams on device; real device permission-bridge streams.
 
