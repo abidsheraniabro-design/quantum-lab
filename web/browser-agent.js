@@ -129,6 +129,22 @@
     return parsed;
   }
 
+  function getAuditVault() {
+    try {
+      if (typeof window !== 'undefined' && window.PDLVault && typeof window.PDLVault.logAudit === 'function') {
+        return window.PDLVault;
+      }
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function auditBrowserAction(event, detail = {}) {
+    try {
+      const vault = getAuditVault();
+      if (vault) vault.logAudit(event, detail);
+    } catch { /* ignore audit failures */ }
+  }
+
   async function startSession({ agentName = 'Quantum Agent', reason = 'Automate web workflow', allowAll = false } = {}) {
     if (runtime.active) return { ok: true, sessionId: runtime.sessionId };
     runtime.stopped = false;
@@ -151,6 +167,7 @@
     runtime.history = ['about:blank'];
     runtime.historyIdx = 0;
     renderIndicator();
+    auditBrowserAction('browser.session', { action: 'browser.session', status: 'active', reason: reason });
     return { ok: true, sessionId: runtime.sessionId };
   }
 
@@ -308,7 +325,10 @@
 
   function stop() {
     runtime.stopped = true;
-    return close();
+    return close().then((res) => {
+      auditBrowserAction('browser.session', { action: 'browser.session', status: 'stopped' });
+      return res;
+    });
   }
 
   function configureTestHooks({ driver = null, approvalProvider = null } = {}) {
@@ -525,8 +545,12 @@
 
   async function executeTool(name, rawArgs = {}, options = {}) {
     const toolName = String(name || '').trim();
-    if (!toolName) return { ok: false, error: 'Tool name is required' };
+    if (!toolName) {
+      auditBrowserAction('browser.tool', { action: 'browser.tool', tool: '', status: 'error', error: 'Tool name is required' });
+      return { ok: false, error: 'Tool name is required' };
+    }
     if (!TOOL_DEFINITIONS.some((tool) => tool.name === toolName)) {
+      auditBrowserAction(`browser.${toolName}`, { action: 'browser.tool', tool: toolName, status: 'blocked', error: `Unknown browser tool: ${toolName}` });
       return { ok: false, error: `Unknown browser tool: ${toolName}` };
     }
 
@@ -534,7 +558,9 @@
     try {
       args = validateToolArgs(toolName, normalizeToolArgs(rawArgs));
     } catch (err) {
-      return { ok: false, error: err && err.message ? err.message : 'Invalid tool arguments' };
+      const message = err && err.message ? err.message : 'Invalid tool arguments';
+      auditBrowserAction(`browser.${toolName}`, { action: 'browser.tool', tool: toolName, status: 'blocked', error: message });
+      return { ok: false, error: message };
     }
 
     const providerId = options && typeof options.providerId === 'string' ? options.providerId : '';
@@ -544,6 +570,7 @@
     try {
       if (toolName === 'close') {
         await close();
+        auditBrowserAction(`browser.${toolName}`, { action: 'browser.tool', tool: toolName, status: 'done' });
         return { ok: true, closed: true };
       }
 
@@ -563,7 +590,7 @@
           break;
         case 'screenshot':
           raw = await screenshot();
-          return normalizeScreenshotResult(raw, { providerId });
+          break;
         case 'click':
           raw = await click(args.selector);
           break;
@@ -582,12 +609,27 @@
         default:
           return { ok: false, error: `Unknown browser tool: ${toolName}` };
       }
-      return toSerializableResult(raw);
+
+      let result;
+      if (toolName === 'screenshot') {
+        result = normalizeScreenshotResult(raw, { providerId });
+      } else {
+        result = toSerializableResult(raw);
+      }
+      const baseAudit = { action: 'browser.tool', tool: toolName, status: 'done' };
+      if (toolName === 'navigate') baseAudit.url = args.url;
+      if (toolName === 'click' || toolName === 'type' || toolName === 'readText' || toolName === 'waitFor') baseAudit.selector = args.selector;
+      if (toolName === 'type') baseAudit.text = args.text;
+      auditBrowserAction(`browser.${toolName}`, baseAudit);
+      return result;
     } catch (err) {
       const message = err && err.message ? err.message : String(err);
       if (/declined by user|denied by user|cancelled by user/i.test(message)) {
+        auditBrowserAction(`browser.${toolName}`, { action: 'browser.tool', tool: toolName, status: 'denied', error: message });
         return { ok: false, error: 'denied by user' };
       }
+      const status = /Blocked/.test(message) ? 'blocked' : 'error';
+      auditBrowserAction(`browser.${toolName}`, { action: 'browser.tool', tool: toolName, status, error: message });
       return { ok: false, error: message };
     }
   }

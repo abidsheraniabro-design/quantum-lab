@@ -10,9 +10,15 @@
 - **On-demand CLI install/update/uninstall manager** (`web/harnesses.js`, Agent CLIs sheet): Update/Uninstall actions; install/update runs in PRoot with streamed log + best-effort progress parsing; uninstall removes npm/global binary. No binaries bundled in APK.
   - Verified package names/versions (npm view, this environment): `@openai/codex@0.180.0`, `@anthropic-ai/claude-code@2.1.358`, `@google/gemini-cli@0.74.1`, `opencode-ai@1.19.6`.
   - agy install uses existing official installer URL download then `bash install.sh` (no curl|sh).
+- **Thinking segment UX** (`web/chat.js`, `web/styles.css`): reasoning is modeled as per-message segments (multiple, live while streaming, auto-closed at round/tool/final boundaries), each collapsible with a preview, capped at 16000 chars, with manual toggle persistence (`keepThinkingExpanded` pref) and scroll-following for live segments.
+- **Browser tool action audit** (`web/browser-agent.js`): every browser tool call (`navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`) records an audit entry via `PDLVault.logAudit` (event `browser.<tool>`, status `done`/`blocked`/`denied`/`error`, plus url/selector/text details); session start/stop record `browser.session`; invalid/unknown tool calls are audited as blocked.
+- **CLI bridge tool-call permission gating** (`web/cli-bridge.js`, `web/chat.js`): CLI-requested tool calls honor Allow all (chat toggle / `auto_safe` preset) for safe tools; dangerous commands (via `PDLSettings.isDangerousCommand`), out-of-workspace paths, `external_directory`, and dangerous URL schemes always deny without a prompt, with a clear notice and a `reason` in the tool decision. `web/chat.js` exposes `PDLChat.getAllowAll()` / `getPrefs()`.
+
+### Tests
+- `tests/cli-bridge-permission.test.mjs` (6 cases: allow-all auto-accept/deny, dangerous command, external_directory, prompt-required when allow-all off) and `tests/browser-agent-audit.test.mjs` (5 cases: session/tool audit entries, blocked URL scheme, unknown tool, invalid args, user-denied navigation).
 
 ### Not verified
-- Real device install/update of each CLI inside PRoot; real paste submit on device; real localhost callback completion on device.
+- Real device install/update of each CLI inside PRoot; real paste submit on device; real localhost callback completion on device; real device browser action audit rendering.
 
 ## [1.7.2] — 2026-12-26
 

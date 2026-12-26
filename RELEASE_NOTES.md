@@ -6,6 +6,9 @@
 - Sign-in auto-detects paste mode for remote-callback OAuth URLs / "Paste the authorization code" prompts (code input auto-shown); localhost callback stays browser-first.
 - On-demand CLI Update/Uninstall in Agent CLIs (PRoot, streamed log/progress). No APK-bundled binaries.
 - Verified (npm view): @openai/codex@0.180.0, @anthropic-ai/claude-code@2.1.358, @google/gemini-cli@0.74.1, opencode-ai@1.19.6. Device install/paste/callback not verified.
+- Thinking segment UX: reasoning modeled as per-message segments (live while streaming, auto-closed at tool-call/final boundaries), collapsible with preview, 16000-char cap, manual toggle persistence.
+- Browser tool action audit: every browser tool call (navigate, screenshot, click, type, readText, waitFor, back, close) and session start/stop now write an audit entry via PDLVault.logAudit.
+- CLI bridge tool-call permission gating: CLI-requested tool calls honor Allow all; dangerous commands/paths/schemes always deny without a prompt (with reason).
 
 ## [1.7.2] — 2026-12-26
 

@@ -14,6 +14,106 @@
     'read', 'read_file', 'view_file', 'list_dir', 'glob', 'grep', 'search', 'ls', 'cat', 'find'
   ]);
 
+  function getAllowAllMode() {
+    try {
+      // Chat-level Allow all (user toggle)
+      if (typeof window !== 'undefined' && window.PDLChat) {
+        if (typeof window.PDLChat.getAllowAll === 'function' && window.PDLChat.getAllowAll() === true) return true;
+        const prefs = typeof window.PDLChat.getPrefs === 'function' ? window.PDLChat.getPrefs() : null;
+        if (prefs && prefs.allowAll === true) return true;
+      }
+    } catch { /* ignore */ }
+    try {
+      const policy = window.PDLSettings?.getPermissionPolicy?.();
+      if (policy && (policy.allowAll === true || policy.preset === 'auto_safe')) return true;
+    } catch { /* ignore */ }
+    try {
+      const prefs = typeof window.PDLSettings?.prefs === 'function' ? window.PDLSettings.prefs() : null;
+      const p = prefs?.permissions || {};
+      if (p.allowAll === true || p.preset === 'auto_safe') return true;
+    } catch { /* ignore */ }
+    try {
+      const settings = window.PDLVault?.loadSettings?.() || {};
+      const p = settings?.prefs?.permissions || settings?.permissions || {};
+      if (p.allowAll === true || p.preset === 'auto_safe') return true;
+    } catch { /* ignore */ }
+    return false;
+  }
+
+  function isDangerousToolCall(ev) {
+    const tool = String(ev?.tool || ev?.name || '').toLowerCase().trim();
+    const args = (ev && typeof ev.args === 'object' && ev.args) ? ev.args : {};
+    const cmd = String(args.command ?? args.cmd ?? args.script ?? args.shell ?? '').trim();
+    const pathVal = String(args.path ?? args.file ?? args.file_path ?? args.filePath ?? args.target ?? args.directory ?? args.dir ?? '').trim();
+    const urlVal = String(args.url ?? args.uri ?? args.href ?? '').trim();
+
+    // Dangerous shell commands are always blocked.
+    if (cmd) {
+      try {
+        if (typeof window.PDLSettings?.isDangerousCommand === 'function' && window.PDLSettings.isDangerousCommand(cmd)) {
+          return { dangerous: true, reason: 'Blocked: dangerous command' };
+        }
+      } catch { /* ignore */ }
+      // Fallback local dangerous check for critical cases.
+      const flat = cmd.replace(/\s+/g, ' ').toLowerCase();
+      if (/(^|[\s;|&])rm\s+/.test(flat)) {
+        const tokens = flat.split(' ').filter(Boolean);
+        const rmIndex = tokens.findIndex((t) => t === 'rm' || /\/rm$/.test(t));
+        if (rmIndex !== -1) {
+          const rest = tokens.slice(rmIndex + 1);
+          const recursive = rest.some((t) => /^-[^-]*r/i.test(t) || t === '--recursive');
+          const force = rest.some((t) => /^-[^-]*f/i.test(t) || t === '--force');
+          const targets = rest.filter((t) => !t.startsWith('-')).map((t) => t.replace(/^['\"]|['\"]$/g, '').replace(/\/+$/, '') || '/');
+          const bad = (t) => t === '/' || t === '/*' || t === '/root' || t === '/etc' || t === '/usr' || t === '/bin' || t === '/lib' || t === '/var' || t === '/system' || t === '/data' || t === '/sdcard';
+          if (rest.includes('--no-preserve-root') || ((recursive || force) && targets.some(bad))) {
+            return { dangerous: true, reason: 'Blocked: dangerous command' };
+          }
+        }
+      }
+    }
+
+    // external_directory / out-of-workspace absolute system paths
+    if (tool === 'external_directory' || tool === 'external-directory' || tool === 'externaldirectory') {
+      return { dangerous: true, reason: 'Blocked: path is outside the workspace' };
+    }
+    if (pathVal) {
+      const norm = pathVal.replace(/\\/g, '/');
+      if (norm === '/' || norm === '/*' || norm.startsWith('/etc') || norm.startsWith('/bin') || norm.startsWith('/usr') || norm.startsWith('/var') || norm.startsWith('/system') || norm.startsWith('/data') || norm.startsWith('/proc') || norm.startsWith('/dev')) {
+        // Allow reads of /dev/null-like? no, be conservative for outside-workspace absolute paths.
+        return { dangerous: true, reason: 'Blocked: path is outside the workspace' };
+      }
+      if (norm.includes('..')) {
+        return { dangerous: true, reason: 'Blocked: path traversal is not allowed' };
+      }
+    }
+
+    // Dangerous URL schemes
+    if (urlVal) {
+      const lower = urlVal.toLowerCase();
+      if (lower.startsWith('file://') || lower.startsWith('javascript:') || lower.startsWith('vbscript:') || lower.startsWith('data:text/html')) {
+        return { dangerous: true, reason: 'Blocked: dangerous URL scheme' };
+      }
+    }
+
+    return { dangerous: false, reason: '' };
+  }
+
+  function decideToolApproval(ev) {
+    const danger = isDangerousToolCall(ev);
+    if (danger.dangerous) {
+      return { approved: false, reason: danger.reason, auto: true, dangerous: true };
+    }
+    const allowAll = getAllowAllMode();
+    if (allowAll) {
+      return { approved: true, reason: '', auto: true, dangerous: false };
+    }
+    const toolName = String(ev?.tool || 'tool').toLowerCase();
+    if (READ_ONLY_TOOLS.has(toolName) && ev?.requiresApproval === false) {
+      return { approved: true, reason: '', auto: true, dangerous: false };
+    }
+    return { approved: null, reason: '', auto: false, dangerous: false }; // needs prompt
+  }
+
   const runtime = {
     discovered: new Map(), // cliId -> { id, path, version, transport }
     pendingWs: new Map(), // reqId -> { resolve, reject, onEvent, timer }
@@ -148,28 +248,57 @@
     });
   }
 
+  function notifyBridge(msg) {
+    const text = String(msg || '').trim();
+    if (!text) return;
+    try {
+      if (window.PDLSettings?.notify) { window.PDLSettings.notify(text); return; }
+    } catch { /* ignore */ }
+    try {
+      const toast = document.getElementById('toast');
+      if (toast) {
+        toast.textContent = text;
+        toast.classList.add('show');
+        clearTimeout(notifyBridge._t);
+        notifyBridge._t = setTimeout(() => toast.classList.remove('show'), 3200);
+      }
+    } catch { /* ignore */ }
+  }
+
   function approveToolPrompt(ev) {
     const toolName = String(ev.tool || 'tool');
-    if (READ_ONLY_TOOLS.has(toolName.toLowerCase()) && ev.requiresApproval === false) {
-      return Promise.resolve(true);
+    const decision = decideToolApproval(ev);
+    if (decision.approved === true) {
+      return Promise.resolve({ approved: true, reason: '' });
     }
-    if (!window.PDLShell?.confirmSheet) return Promise.resolve(false);
+    if (decision.approved === false) {
+      // Auto-denied (dangerous). Never frame as "user rejected" — no prompt was shown.
+      notifyBridge(decision.reason || 'Blocked: dangerous command');
+      return Promise.resolve({ approved: false, reason: decision.reason || 'Blocked: dangerous command' });
+    }
+
+    // Needs explicit user confirmation.
+    if (!window.PDLShell?.confirmSheet) {
+      // No UI available: fail closed for mutating calls (but this is a real denial path).
+      notifyBridge('Blocked: tool approval UI unavailable');
+      return Promise.resolve({ approved: false, reason: 'Blocked: tool approval UI unavailable' });
+    }
     return new Promise((resolve) => {
       let settled = false;
-      const done = (val) => {
+      const done = (val, reason = '') => {
         if (settled) return;
         settled = true;
-        resolve(val);
+        resolve({ approved: !!val, reason });
       };
       window.PDLShell.confirmSheet({
         title: `Approve CLI tool: ${toolName}?`,
-        message: `The CLI requested a mutating tool call:\n\nTool: ${toolName}\nArgs: ${JSON.stringify(ev.args || {}).slice(0, 400)}`,
+        message: `The CLI requested a tool call:\n\nTool: ${toolName}\nArgs: ${JSON.stringify(ev.args || {}).slice(0, 400)}`,
         confirmLabel: 'Allow once'
-      }, () => done(true));
+      }, () => done(true, ''));
       const wrap = document.getElementById('sheetWrap');
       if (wrap) {
         const obs = new MutationObserver(() => {
-          if (wrap.hidden) { obs.disconnect(); done(false); }
+          if (wrap.hidden) { obs.disconnect(); done(false, 'Denied by user'); }
         });
         obs.observe(wrap, { attributes: true, attributeFilter: ['hidden'] });
       }
@@ -196,7 +325,8 @@
       } else if (msg.type === 'cli.event') {
         const ev = msg.event || {};
         if (ev.event === 'tool.call' && ev.requiresApproval) {
-          approveToolPrompt(ev).then((approved) => {
+          approveToolPrompt(ev).then((decision) => {
+            const d = (decision && typeof decision === 'object') ? decision : { approved: !!decision, reason: '' };
             try {
               window.PDLTerminal.sendWsPayload({
                 type: 'cli.approve_tool',
@@ -204,7 +334,8 @@
                 cliId: entry.cliId,
                 reqId: ev.id,
                 callId: ev.callId,
-                approved
+                approved: !!d.approved,
+                reason: d.reason || ''
               });
             } catch { /* ignore */ }
           });
@@ -267,12 +398,14 @@
       };
       req.onEvent?.(ev);
       if (ev.requiresApproval) {
-        approveToolPrompt(ev).then((approved) => {
+        approveToolPrompt(ev).then((decision) => {
+          const d = (decision && typeof decision === 'object') ? decision : { approved: !!decision, reason: '' };
           window.PDLNative.linuxSendCliLine(cliId, req.reqId, JSON.stringify({
             type: 'tool.decision',
             id: req.reqId,
             callId: ev.callId,
-            approved
+            approved: !!d.approved,
+            reason: d.reason || ''
           }));
         });
       }
@@ -518,6 +651,8 @@
     sanitizeCliError,
     sendPrompt,
     stopSession,
-    getCachedDiscovery: (cliId) => runtime.discovered.get(cliId) || null
+    getCachedDiscovery: (cliId) => runtime.discovered.get(cliId) || null,
+    // test/diagnostic helpers
+    __test: { getAllowAllMode, isDangerousToolCall, decideToolApproval, approveToolPrompt }
   };
 })();
