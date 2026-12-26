@@ -1,5 +1,26 @@
 # Changelog
 
+## [1.7.4] — 2026-12-26
+
+### Added
+- **Live streaming thinking/reasoning display** (`web/chat.js`, `web/styles.css`): reasoning text streams live line-by-line while the model thinks (auto-expanded, ~80-120ms paint throttle). Live header shows `Thinking… · elapsed · chars`; thinking box is scrollable (max ~38vh) with bottom fade and auto-scroll only when user is near bottom. Long reasoning is capped (last ~16KB kept, older truncated with a note).
+- **Multiple reasoning segments per turn** (`web/chat.js`): each contiguous reasoning run renders as its own collapsible block (`.ai-reason.ai-think`) with a preview snippet. A tool-call boundary or answer text closes the current segment and starts a new one on the next reasoning delta. Segments persist per message (`reasoningSegments`) across reload and render collapsed after reload.
+- **Auto-collapse + summary** (`web/chat.js`): when answer text starts or a reasoning segment ends, the segment auto-collapses (unless user manually toggled or `keepThinkingExpanded` pref is on). Summary: `Thought for Xs · Y chars · tap to view`; tap expands.
+- **Working strip thinking preview** (`web/chat.js`): when no tool is currently running, the working strip shows the latest thinking line (truncated) instead of stale tool status.
+
+### Fixed
+- **CLI permission bridge auto-deny with Allow all ON** (`web/cli-bridge.js`, `web/chat.js`): bridge now actively responds for tool approval requests. With Allow all ON, safe tool calls are auto-accepted (no prompt). Dangerous commands/paths (`rm -rf /`, external/out-of-workspace paths, dangerous URL schemes) are always auto-denied with a clear `Blocked: ...` reason/notice (no "user rejected" prompt path). Allow-all detection reads chat/settings prefs. Exports `PDLChat.getAllowAll()/getPrefs()` for reliable bridge checks.
+
+### Behavior / honesty
+- Thinking pill semantics unchanged (ON = request + show; OFF = neither). Thinking OFF hides reasoning blocks and does not request reasoning.
+- Non-reasoning models: no fake reasoning block is shown (nothing rendered when no reasoning segments arrive).
+- Provider/CLI capture uses existing streamed reasoning deltas (`meta.reasoning` / provider reasoning fields) already wired; no speculative CLI reasoning parsing added.
+
+### Not verified
+- Real device live streaming feel/smoothness, long-reasoning performance on low-end devices.
+- Real CLI reasoning streams where available (Claude stream-json thinking events / Codex/OpenCode reasoning) on device; no speculative CLI parsing added.
+- Real Android device permission-bridge behavior with live opencode/claude/codex permission streams (unit-tested with fake requests).
+
 ## [1.7.3] — 2026-12-26
 
 ### Fixed

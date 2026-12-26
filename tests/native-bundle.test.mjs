@@ -50,7 +50,7 @@ test('Android build keeps the runtime usable', () => {
   assert.match(gradle, /targetSdk 28/);
   assert.match(gradle, /noCompress \+= \['xz', 'so', 'bin'\]/);
   assert.match(gradle, /org\.tukaani:xz:1\.9/);
-  assert.match(gradle, /versionName '1\.7\.3'/);
+  assert.match(gradle, /versionName '1\.7\.4'/);
 
   const manifest = text('android/app/src/main/AndroidManifest.xml');
   assert.match(manifest, /android\.permission\.INTERNET/);

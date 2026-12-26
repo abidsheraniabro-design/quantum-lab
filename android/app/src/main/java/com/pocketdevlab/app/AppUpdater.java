@@ -100,7 +100,7 @@ final class AppUpdater {
             obj.put("canRequestPackageInstalls", canInstall);
             obj.put("sdkInt", Build.VERSION.SDK_INT);
             obj.put("packageName", activity.getPackageName());
-            obj.put("versionName", pkg != null && pkg.versionName != null ? pkg.versionName : "1.7.3");
+            obj.put("versionName", pkg != null && pkg.versionName != null ? pkg.versionName : "1.7.4");
             obj.put("versionCode", pkg != null ? getVersionCode(pkg) : 1L);
             obj.put("installerMode", usesFileProviderFallback() ? "file_provider" : "package_installer");
             JSONArray certs = new JSONArray();
