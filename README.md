@@ -2,9 +2,17 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.7.4)
+## Current status (v1.7.5)
 
-> v1.7.4 is the current release target on `main`: live streaming thinking/reasoning display (multiple segments per turn, auto-collapse summaries, persisted) plus a permission-bridge fix (Allow all ON auto-accepts safe tool requests; dangerous always blocked with clear reason). v1.7.3 fixed CLI status/labels and paste-mode sign-in detect. v1.7.2 added browser-first sign-in auto-poll. v1.7.1 fixed Codex CLI per-prompt invocation. (project-confined file/shell agent tools merged into the provider tool loop) plus permission presets and path/shell safety hardening. v1.6.3 kept the clean AntiGem-style AI Chat UI, 5 original circular agent SVG icons, drawer-bottom Accounts trigger, and mobile keyboard-open dock hiding. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.7.5 is the current release target on `main`: global + per-project persistent memory (scoped/pinned/auto-capture) injected into prompts, real update-available UX (version compare + changelog + boot toast), agent power-ups (`git`, `web_fetch`, `plan_todo`) with the existing safety/permission gates, and local automations/reminders (in-app scheduler, no server). v1.7.4 added live streaming thinking/reasoning plus browser action audit and safer CLI permission gating. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Memory, updates, agent tools & automations (v1.7.5)
+
+- **Memory across chats**: `web/memory.js` stores global + per-project memories (pinned, auto-capture summaries, manual Remember). Context is injected into chat prompts; Settings provides scope/pin/delete/clear controls.
+- **Update UX**: `web/updater.js` + Settings/About show current vs latest GitHub release, status badge, release changelog, and one-tap install/open release. App boot does a silent check and toasts when an update is available.
+- **Agent tools**: `web/agent-tools.js` adds `git` (safe command builder routed through shell permission/dangerous-command gate), `web_fetch` (read-only http(s), localhost/private IP blocked), and `plan_todo` (local per-project plan). Wired into chat tool definitions/prompt.
+- **Automations/reminders**: `web/automation.js` + Settings section provide local once/interval reminders/prompts with in-app scheduler (runs while app is open; due items trigger on next check after reopen). No server, no paid service.
+- **Not verified**: real-device PRoot exec/cancel, IME/keyboard behavior, in-app APK install, live provider browser tool-loop, and background reminder reliability on physical Android.
 
 ### CLI bridge fix (v1.7.1)
 

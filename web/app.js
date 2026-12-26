@@ -5,7 +5,7 @@
   const REPO = 'abidsheraniabro-design/quantum-lab';
   const REPO_URL = `https://github.com/${REPO}`;
   const RUN_CACHE_KEY = 'pdl.build.run.v1';
-  const APP_VERSION = '1.7.4';
+  const APP_VERSION = '1.7.5';
   const APP_VERSION_KEY = 'ql.app.version';
   const IS_SHELL = /QuantumLab\//.test(navigator.userAgent);
 
@@ -1115,8 +1115,21 @@
     window.__downloadTrackerInstance = downloadTracker;
     window.PDLUpdater?.setDownloadTracker?.(downloadTracker);
     window.PDLUpdater?.resetStaleState?.();
+    // Silent update check (once on boot) so Settings/About can show "Update available".
+    if (navigator.onLine && window.PDLUpdater?.checkForUpdates) {
+      setTimeout(async () => {
+        try {
+          const st = await window.PDLUpdater.checkForUpdates(APP_VERSION);
+          if (st?.status === 'available' && st?.latestVersion) {
+            toast(`Update available: v${st.latestVersion} (current v${APP_VERSION}). Open Settings → About to install.`);
+          }
+        } catch {}
+      }, 2500);
+    }
     fetchBuild();
     window.PDLGmail?.maybeAutoConnectOnBoot?.();
+    window.PDLAutomation?.start?.();
+    window.addEventListener('pdl:toast', (e) => { const msg = e?.detail?.message; if (msg) toast(String(msg)); });
 
     if (!IS_SHELL && 'serviceWorker' in navigator && location.protocol === 'https:') {
       navigator.serviceWorker.register('./sw.js').then(watchServiceWorker).catch(() => {});

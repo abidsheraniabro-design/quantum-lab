@@ -1,5 +1,13 @@
 # Release notes
 
+## [1.7.5] — 2026-12-26
+
+- Memory across chats: global + per-project scoped memories (pinned, auto-capture summaries, manual Remember) injected into system prompts; Settings Memory manager supports scope, pin/unpin, and clear global/all.
+- Real update UX: Settings → About shows current vs latest version, status badge, latest release changelog, and one-tap install/open release; silent boot check shows an "Update available" toast when a newer release exists.
+- Agent power-ups (safety-gated): new `git` tool (safe action builder routed through shell permission/dangerous-command gate), `web_fetch` (read-only http(s), blocks localhost/private IP ranges), and `plan_todo` (local per-project task/plan list, allowed in plan mode).
+- Local automations/reminders: local schedule store + 30s in-app scheduler (once/interval), Settings UI to add/toggle/run/delete; triggers while app is open (and on next check after reopen). No server, no paid service.
+- Polish: KNOWN_LIMITATIONS and Settings "What's New" updated for v1.7.0–v1.7.5.
+
 ## [1.7.4] — 2026-12-26
 
 - Live streaming thinking/reasoning: expanded live block with elapsed/char counter, auto-scroll (when near bottom), 16KB cap, bottom fade.

@@ -68,3 +68,43 @@ test('memory: auto-capture saves chat summaries, dedupes, and can be turned off'
   assert.equal(mem.captureChatTurn('another question', 'another answer'), null);
   assert.equal(mem.list().length, 1);
 });
+
+test('memory: supports global and per-project scope', () => {
+  const mem = loadMemory();
+  mem.addEntry('global pref', { scope: 'global' });
+  mem.addEntry('project fact', { scope: 'project', projectId: 'p1', pinned: true });
+  mem.addEntry('other project fact', { scope: 'project', projectId: 'p2' });
+
+  assert.equal(mem.list().length, 3);
+  assert.equal(mem.list({ scope: 'global' }).length, 1);
+  assert.equal(mem.list({ scope: 'project', projectId: 'p1' }).length, 1);
+  assert.equal(mem.list({ scope: 'project', projectId: 'p2' }).length, 1);
+
+  const ctx = mem.buildContext({ projectId: 'p1' });
+  assert.match(ctx, /Global memories/);
+  assert.match(ctx, /This project memories/);
+  assert.match(ctx, /project fact/);
+  assert.match(ctx, /global pref/);
+  assert.doesNotMatch(ctx, /other project fact/);
+
+  const globalOnly = mem.buildContext({});
+  assert.match(globalOnly, /global pref/);
+  assert.doesNotMatch(globalOnly, /- project fact/);
+  assert.doesNotMatch(globalOnly, /This project memories/);
+
+  mem.clear({ scope: 'global' });
+  assert.equal(mem.list({ scope: 'global' }).length, 0);
+  assert.equal(mem.list({ scope: 'project', projectId: 'p1' }).length, 1);
+});
+
+test('memory: captureChatTurn stores project scope when projectId is provided', () => {
+  const mem = loadMemory();
+  const saved = mem.captureChatTurn('fix bug', 'done', { projectId: 'proj_1' });
+  assert.ok(saved);
+  assert.equal(saved.scope, 'project');
+  assert.equal(saved.projectId, 'proj_1');
+
+  const global = mem.captureChatTurn('hello', 'hi');
+  assert.equal(global.scope, 'global');
+  assert.equal(global.projectId, undefined);
+});

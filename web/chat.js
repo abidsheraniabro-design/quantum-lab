@@ -1474,7 +1474,7 @@
     const notes = [];
     if (agentToolsAvailable()) {
       const names = window.PDLAgentTools.toolDefinitions().map((tool) => tool.name).join(', ');
-      notes.push(`You have project file/shell tools available: ${names}. Use them to inspect, edit, create, delete files and run commands inside the active project workspace when helpful. All paths are confined to the project workspace; dangerous commands are always refused. Respect permission/approval results: if a tool result says denied/blocked/error, report it honestly and do not pretend the action happened.`);
+      notes.push(`You have project agent tools available: ${names}. Use them when helpful. File paths are confined to the project workspace. Shell/git commands go through permission and dangerous-command gates (dangerous commands always refused). web_fetch is read-only for http(s) URLs. plan_todo stores a local project task plan (use it to break work into steps and track progress). Respect permission/approval results: if a tool result says denied/blocked/error, report it honestly and do not pretend the action happened.`);
     }
     if (browserToolsAvailable()) {
       const names = window.PDLBrowserAgent.toolDefinitions().map((tool) => tool.name).join(', ');
@@ -1491,7 +1491,7 @@
       ...modeInstructions,
       compressedContext || '',
       window.PDLSettings?.contextPrompt?.() || '',
-      window.PDLMemory?.buildContext?.() || '',
+      window.PDLMemory?.buildContext?.({ projectId: runtime.projectId || '' }) || '',
       contextBlock ? `\nProject context follows.\n\n${contextBlock}` : ''
     ].filter(Boolean).join('\n\n');
   }
@@ -1900,7 +1900,7 @@
     }
     if (!assistant.error && !stopped && assistant.text) {
       const lastUser = [...session.messages].reverse().find((m) => m.role === 'user');
-      window.PDLMemory?.captureChatTurn?.(lastUser?.text || '', assistant.text);
+      window.PDLMemory?.captureChatTurn?.(lastUser?.text || '', assistant.text, { projectId: runtime.projectId || '' });
     }
     touch(session);
     runtime.busy = false;
@@ -2649,8 +2649,9 @@
         const session = active();
         const message = session?.messages.find((m) => m.id === remember.dataset.rememberMsg);
         if (!message?.text) return;
-        window.PDLMemory?.addEntry?.(message.text, { source: 'chat' });
-        toast('Saved to memory');
+        const scope = runtime.projectId ? 'project' : 'global';
+        window.PDLMemory?.addEntry?.(message.text, { source: 'chat', scope, projectId: runtime.projectId || '' });
+        toast(scope === 'project' ? 'Saved to project memory' : 'Saved to memory');
         return;
       }
       const setup = event.target.closest('[data-setup-cli]');
@@ -2828,6 +2829,7 @@
     anchorViewport,
     newChat: () => newSession(),
     setProject,
+    projectId: () => runtime.projectId,
     send,
     stop,
     sessions: () => runtime.sessions.slice(),

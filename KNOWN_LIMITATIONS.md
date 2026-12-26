@@ -1,17 +1,28 @@
 # Known limitations
 
-## v1.5.6 mobile shell layout
+## Current (v1.7.4)
 
-- The pinned shell and keyboard inset handling are covered by static assertions and headless Chromium geometry checks only. Real Android WebView IME behavior (`adjustResize` vs overlay, keyboard animation, `visualViewport` timing, third-party keyboards) has not been verified on a physical device.
-- Landscape AI chat has a very short scrolling thread because the top controls, composer, header, and tab bar consume most of the viewport height; this is functional but not tuned separately.
+### Mobile shell / keyboard
+- Pinned shell and keyboard inset handling are covered by static/headless checks only. Real Android WebView IME behavior (`adjustResize` vs overlay, keyboard animation, `visualViewport` timing, third-party keyboards) is not verified on a physical device.
+- Landscape AI chat can feel cramped because top controls, composer, header, and tab bar consume most viewport height.
 
-## v1.5.6 browser tool calling
+### Agent tools (v1.7.0+)
+- Project agent tools are available: `list_files`, `read_file`, `write_file`, `edit_file`, `delete_file`, `mkdir`, `shell_exec`, `install_package`, `git`, `web_fetch`, `plan_todo`. File paths are confined to the active project workspace; dangerous shell commands are blocked by gate rules (even when Allow all is on).
+- `web_fetch` is read-only http(s) and blocks localhost/private IP ranges; it does not do JS rendering/login flows.
+- `plan_todo` is local per-project storage (not synced).
+- Not verified on real device: real PRoot execution/cancel behavior, real symlink-escape behavior on device filesystem, and end-to-end provider tool-loop behavior on device.
 
-- Only the browser tools are exposed to models: `navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`. MCP, shell/file tools, Teams memory, voice, on-device models, plugin SDK, remote execution, and CLI bridge tool-calling changes are not part of this release.
-- The agentic tool loop is capped at 6 provider rounds per chat reply or agent turn. If the loop cap is reached without a final answer, chat reports the 6-round limit.
-- Tool calling depends on provider support. Gemini and OpenAI-compatible endpoints are implemented; Ollama is best-effort and may vary by model/server version. CLI harness providers do not receive browser tools and return empty `toolCalls`.
-- Screenshot images are sent only when the browser driver returns image bytes (native WebView / fake driver). The non-native DOM-snapshot mode returns an explicit `Image unavailable:` text result marked `imageUnavailable: true`.
-- OpenAI-compatible tool messages are text-only in chat-completions; screenshot images are attached as a following `user` message with `image_url` for vision-capable models. Models without vision may ignore or reject the image payload.
-- Every browser session and navigation requires manual approval. There is no “remember this site” option in v1.5.6.
-- Real Android device behavior (native dialogs, WebView automation, Stop clearing the WebView) and live provider tool calling have not been phone-tested yet. CI runs mocked provider tests and Java compilation only.
-- The v1.5.6 tag is created on the feature branch while phone testing is pending; `main` is not merged until testing completes.
+### Browser tool calling
+- Browser tools exposed to models: `navigate`, `screenshot`, `click`, `type`, `readText`, `waitFor`, `back`, `close`. Every browser session/navigation requires manual approval. Browser actions are audit-logged.
+- Tool loop is capped at 6 provider rounds per chat reply/agent turn.
+- Tool calling depends on provider support. Gemini and OpenAI-compatible endpoints are implemented; Ollama is best-effort. CLI harness providers do not receive browser tools.
+- Screenshots are sent only when the browser driver returns image bytes (native WebView / fake driver). Non-native DOM-snapshot mode returns an explicit `Image unavailable:` text result.
+- Real Android device behavior (native dialogs, WebView automation, Stop clearing the WebView) and live provider tool calling are not fully phone-tested.
+
+### Memory, updates, automations (new)
+- Memory is local (`localStorage`): global + per-project entries, auto-capture summaries, manual Remember/pin/delete. No cloud sync.
+- Updates are checked via GitHub Releases (public API). In-app install verifies SHA-256 and signing certificate before installing; APK install requires Android package-install permission and a compatible signing key.
+- Automations/reminders are local and run while Quantum Lab is open (or on next check after reopen). Android WebView background execution is limited; there is no guaranteed background service.
+
+### CLI / sign-in
+- CLI install/sign-in flows depend on the on-device Ubuntu/PRoot runtime and network. Real-device install/paste/callback and live CLI reasoning streams are not fully verified.

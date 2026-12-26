@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.7.4';
+  const APP_VERSION = '1.7.5';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1172,30 +1172,52 @@
     const mem = window.PDLMemory;
     const entries = mem?.list?.() || [];
     const auto = mem?.isAutoCapture?.() ?? true;
+    const globalCount = entries.filter((e) => (e.scope || 'global') === 'global').length;
+    const projectCount = entries.filter((e) => e.scope === 'project').length;
+    const projectName = (id) => {
+      try { return (window.PDLVault?.loadProjects?.() || []).find((p) => p.id === id)?.name || id; } catch { return id; }
+    };
     return `
-      <p class="set-lede">The AI carries these memories into every chat and agent run, so old chats stay useful.</p>
+      <p class="set-lede">The AI carries these memories into every chat and agent run, so old chats stay useful. Global memories apply everywhere; project memories apply only in that project.</p>
       ${card('Add a memory', `
         <div class="field"><label for="memAddInput">Remember this</label><input id="memAddInput" placeholder="e.g. My app id is com.abid.notes and releases use the pinned signing key" autocomplete="off" /></div>
+        <div class="field"><label for="memScopeSelect">Scope</label>
+          <select id="memScopeSelect">
+            <option value="global" selected>Global (all projects)</option>
+            <option value="project">Current project</option>
+          </select>
+        </div>
         <button type="button" class="btn primary sm" data-set-action="memory-add">Save memory</button>
+        <p class="set-hint">Tip: in chat, the “Remember” button saves to the current project (or global if no project is open).</p>
       `)}
       ${card('Capture', `
         <div class="set-list-item">
-          <span class="settings-row-main"><strong>Auto-capture chat summaries</strong><small>After each reply, save a short summary of the turn</small></span>
+          <span class="settings-row-main"><strong>Auto-capture chat summaries</strong><small>After each reply, save a short summary of the turn (project-scoped when a project is open)</small></span>
           <button type="button" class="btn ghost sm" data-set-action="memory-toggle">${auto ? 'Turn off' : 'Turn on'}</button>
         </div>
         <div class="set-list-item">
-          <span class="settings-row-main"><strong>Saved memories</strong><small>${entries.length} stored</small></span>
-          <button type="button" class="btn ghost sm" data-set-action="memory-clear">Clear all</button>
+          <span class="settings-row-main"><strong>Saved memories</strong><small>${entries.length} total · ${globalCount} global · ${projectCount} project</small></span>
+          <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="btn ghost sm" data-set-action="memory-clear-global">Clear global</button>
+            <button type="button" class="btn ghost sm" data-set-action="memory-clear">Clear all</button>
+          </span>
         </div>
       `)}
-      ${card('Remembered', entries.length ? entries.slice().reverse().map((e) => `
+      ${card('Remembered', entries.length ? entries.slice().reverse().map((e) => {
+        const scopeLabel = e.scope === 'project' ? `project · ${projectName(e.projectId)}` : 'global';
+        const pinLabel = e.pinned ? 'Unpin' : 'Pin';
+        return `
         <div class="set-list-item">
           <span class="settings-row-main">
-            <strong>${esc(e.text.slice(0, 140))}</strong>
-            <small>${esc(e.source || 'manual')} · ${new Date(e.at).toLocaleString()}</small>
+            <strong>${esc(e.text.slice(0, 140))}${e.pinned ? ' <span style="opacity:.7">(pinned)</span>' : ''}</strong>
+            <small>${esc(scopeLabel)} · ${esc(e.source || 'manual')} · ${new Date(e.at).toLocaleString()}</small>
           </span>
-          <button type="button" class="btn ghost sm" data-set-action="memory-delete" data-memory-id="${esc(e.id)}">Delete</button>
-        </div>`).join('') : '<p class="set-hint">Nothing saved yet. Memories can also be saved from any AI reply with the Remember button.</p>')}
+          <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="btn ghost sm" data-set-action="memory-pin" data-memory-id="${esc(e.id)}" data-memory-pinned="${e.pinned ? '1' : '0'}">${pinLabel}</button>
+            <button type="button" class="btn ghost sm" data-set-action="memory-delete" data-memory-id="${esc(e.id)}">Delete</button>
+          </span>
+        </div>`;
+      }).join('') : '<p class="set-hint">Nothing saved yet. Memories can also be saved from any AI reply with the Remember button.</p>')}
     `;
   }
 
@@ -1467,6 +1489,12 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.7.5', 'NEW', 'Memory scope, update UX, agent power-ups & local automations', 'Global + per-project persistent memory (scoped, pinned, auto-capture) injected into prompts with Settings management. Real update-available UX (version compare, status/changelog, boot check toast). New agent tools: git (safe shell-gated), web_fetch (read-only http(s), private-URL blocked), plan_todo (local per-project plan). Local automations/reminders scheduler (runs while app is open).'],
+      ['1.7.4', 'NEW', 'Live thinking, browser action audit & safer CLI permission gate', 'Live streaming thinking/reasoning with elapsed/char counter and multi-segment collapsible blocks; browser tool actions audited; Allow all no longer auto-denies safe CLI tool requests (dangerous commands still blocked).'],
+      ['1.7.3', 'FIX', 'Real CLI status, sign-in paste detection & on-demand update/uninstall', 'Real installed/ready CLI state, auto-detected paste mode for remote-callback OAuth URLs, and on-demand CLI update/uninstall in PRoot (no APK-bundled binaries).'],
+      ['1.7.2', 'NEW', 'Browser-first CLI Google sign-in', 'Sign-in opens OAuth URL in browser and auto-polls auth state; agy/codex prefer localhost callback flows, claude uses remote callback with paste fallback.'],
+      ['1.7.1', 'FIX', 'Codex exec fix & harness sign-in improvements', 'Codex exec passes prompt as positional arg with --skip-git-repo-check/-C workspace; browser sign-in code paste flow and CLI download progress improved.'],
+      ['1.7.0', 'NEW', 'Provider tool loop: project file/shell tools', 'Project-confined file/shell agent tools (list/read/write/edit/delete/mkdir/shell_exec/install_package) wired into provider tool loop with permission presets and dangerous-command/path-confinement safety gates.'],
       ['1.6.3', 'IMPROVED', 'Clean AntiGem-style Chat UI, agent icons & mobile dock fixes', 'Added 5 circular agent SVG icons (Antigravity, Claude, OpenCode, Codex, DeepSeek) with synced status dots across chat, drawer filters, Accounts sheet and settings; streamlined the chat top bar, empty state and composer; moved the Accounts trigger to the bottom of the Sessions drawer; and hid the bottom dock and terminal toolbar while the mobile keyboard is open.'],
       ['1.6.2', 'NEW', 'Unified Accounts sheet & dock avatars', 'Added the AntiGem-style Accounts bottom sheet showing real per-CLI status, discovered CLI versions, optional real account/plan details, Sign in / Sign out / Settings actions, and stacked circular account avatars in the bottom dock and header.'],
       ['1.6.1', 'NEW', 'Context Memory, usage bar & working strip', 'Added collapsible Context Memory summary cards, automatic older-turn compression near context limits, per-message token/usage bars, and live working status strip with Stop control.'],
@@ -1501,6 +1529,53 @@
     `;
   }
 
+  function sectionAutomations() {
+    const items = window.PDLAutomation?.list?.() || [];
+    const rows = items.map((it) => {
+      const when = it.schedule.kind === 'interval'
+        ? `Every ${it.schedule.everyMinutes} min${it.nextRunAt ? ` · next ${window.PDLAutomation.formatWhen(it.nextRunAt)}` : ''}`
+        : `${it.schedule.at ? window.PDLAutomation.formatWhen(it.schedule.at) : 'No time'}${it.nextRunAt ? '' : (it.lastRunAt ? ' · done' : '')}`;
+      return `
+        <div class="set-list-item">
+          <span class="settings-row-main">
+            <strong>${esc(it.title)}</strong>
+            <small>${esc(it.type === 'chat_prompt' ? 'Prompt' : 'Reminder')} · ${esc(when)} · ${it.enabled ? 'On' : 'Off'}${it.lastRunAt ? ` · last ${esc(window.PDLAutomation.formatWhen(it.lastRunAt))}` : ''}</small>
+            ${it.text ? `<small style="opacity:.8">${esc(it.text.slice(0, 120))}</small>` : ''}
+          </span>
+          <span style="display:flex;gap:6px;flex-wrap:wrap;justify-content:flex-end">
+            <button type="button" class="btn ghost sm" data-set-action="automation-toggle" data-automation-id="${esc(it.id)}" data-automation-enabled="${it.enabled ? '1' : '0'}">${it.enabled ? 'Turn off' : 'Turn on'}</button>
+            <button type="button" class="btn ghost sm" data-set-action="automation-run" data-automation-id="${esc(it.id)}">Run now</button>
+            <button type="button" class="btn ghost sm" data-set-action="automation-delete" data-automation-id="${esc(it.id)}">Delete</button>
+          </span>
+        </div>`;
+    }).join('');
+
+    return `
+      <p class="set-lede">Local reminders and saved prompts. They run while Quantum Lab is open (no server, no paid background service). When due, you’ll get an in-app toast/notification.</p>
+      ${card('Add automation', `
+        <div class="field"><label for="autoTitle">Title</label><input id="autoTitle" placeholder="e.g. Check build" /></div>
+        <div class="field"><label for="autoType">Type</label>
+          <select id="autoType">
+            <option value="reminder" selected>Reminder</option>
+            <option value="chat_prompt">Saved prompt (remind me)</option>
+          </select>
+        </div>
+        <div class="field"><label for="autoText">Message / prompt</label><textarea id="autoText" rows="3" placeholder="What should I be reminded about?"></textarea></div>
+        <div class="field"><label for="autoKind">Schedule</label>
+          <select id="autoKind">
+            <option value="once" selected>Once</option>
+            <option value="interval">Every N minutes</option>
+          </select>
+        </div>
+        <div class="field"><label for="autoAt">When (for Once)</label><input id="autoAt" type="datetime-local" /></div>
+        <div class="field"><label for="autoEvery">Every minutes (for interval)</label><input id="autoEvery" type="number" min="1" value="60" /></div>
+        <button type="button" class="btn primary sm" data-set-action="automation-add">Save automation</button>
+      `)}
+      ${card('Scheduled', rows || '<p class="set-hint">No automations yet.</p>')}
+      ${note('Background execution is limited on Android WebView. Reminders trigger reliably while the app is open; after reopening the app, due reminders trigger on the next check.')}
+    `;
+  }
+
   function sectionAbout() {
     const native = (() => { try { return window.PDLVault?.isNative?.() || false; } catch { return false; } })();
     return `
@@ -1516,8 +1591,11 @@
         ${kv('Runtime', native ? 'native bridge active' : 'browser')}
       `)}
       ${card('Updates', `
-        <div class="set-actions">
-          <button type="button" class="btn primary sm" data-set-action="check-updates">Check for updates</button>
+        <div class="kv"><span>Current version</span><span id="updateCurrentVer">v${esc(APP_VERSION)}</span></div>
+        <div class="kv"><span>Latest version</span><span id="updateLatestVer">Not checked yet</span></div>
+        <div class="kv"><span>Status</span><span id="updateStatusBadge"><span class="status unknown"><span class="dot"></span><span>Not checked</span></span></span></div>
+        <div class="set-actions" style="margin-top:10px">
+          <button type="button" class="btn primary sm" id="updaterCheckBtn" data-set-action="check-updates">Check for updates</button>
           <button type="button" class="btn primary sm" id="updaterInstallBtn" data-set-action="updater-install" hidden>Download &amp; install</button>
           <button type="button" class="btn primary sm" id="updaterInstallNowBtn" data-set-action="updater-install-now" hidden>Install now</button>
           <button type="button" class="btn ghost sm" id="updaterPermissionBtn" data-set-action="updater-permission" hidden>Allow installs</button>
@@ -1525,6 +1603,10 @@
           <button type="button" class="btn ghost sm" id="updaterReleaseBtn" data-set-action="updater-open-release" hidden>Open release page</button>
         </div>
         <p class="set-hint" id="updateProbe">Checks GitHub releases for a newer signed APK. In-app install verifies SHA-256 and the signing certificate before updating in place.</p>
+        <details class="set-details" id="updateChangelogWrap" hidden style="margin-top:10px">
+          <summary>What's new in latest release</summary>
+          <pre class="set-pre" id="updateChangelog" style="white-space:pre-wrap;margin-top:8px"></pre>
+        </details>
       `)}
       ${card('System information', `
         ${kv('Architecture', navigator.userAgent.includes('arm64') || navigator.userAgent.includes('aarch64') ? 'arm64' : navigator.platform || 'web')}
@@ -1580,6 +1662,7 @@
     { id: 'data-protection', title: 'Data Loss Protection', subtitle: 'Space manager and factory reset', icon: 'database', group: 'Data & privacy', render: sectionDataProtection, badge: () => 'Safe reset' },
     { id: 'opencode-config', title: 'opencode.json', subtitle: 'Import/Export the project provider config', icon: 'terminal', group: 'Data & privacy', render: sectionOpencodeConfig, badge: () => './opencode.json' },
 
+    { id: 'automations', title: 'Automations & Reminders', subtitle: 'Local scheduled reminders and saved prompts', icon: 'clock', group: 'Assistant', render: sectionAutomations, badge: () => { try { const n = (window.PDLAutomation?.list?.() || []).filter(x=>x.enabled).length; return n ? `${n} active` : 'Off'; } catch { return 'Off'; } } },
     { id: 'jarvis', title: 'Jarvis', subtitle: 'Hands-free voice control of the app', icon: 'play', group: 'Assistant', render: sectionJarvis, badge: () => prefs.jarvis.enabled ? 'On' : 'Off' },
 
     { id: 'termux', title: 'Termux Support', subtitle: 'Termux:API and the X11 desktop', icon: 'terminal', group: 'Linux runtime', render: () => sectionRuntime('termux'), badge: () => 'Bundled Ubuntu' },
@@ -1589,7 +1672,14 @@
     { id: 'android-dev', title: 'Android Development', subtitle: 'Build Kotlin, Flutter and React Native', icon: 'cube', group: 'Linux runtime', render: () => sectionRuntime('android-dev'), badge: () => 'Use CI' },
 
     { id: 'changelog', title: "What's New", subtitle: 'Every version and what changed', icon: 'clock', group: 'System', render: sectionChangelog, badge: () => `v${APP_VERSION}` },
-    { id: 'about', title: 'About & Info', subtitle: 'Version, package details and updates', icon: 'user', group: 'System', render: sectionAbout, badge: () => `v${APP_VERSION}` }
+    { id: 'about', title: 'About & Info', subtitle: 'Version, package details and updates', icon: 'user', group: 'System', render: sectionAbout, badge: () => {
+      try {
+        const st = window.PDLUpdater?.machine?.state?.();
+        if (st?.status === 'available') return `Update v${st.latestVersion || ''}`;
+        if (st?.status === 'installed') return 'Restart';
+      } catch {}
+      return `v${APP_VERSION}`;
+    } }
   ];
   const SECTION_MAP = Object.fromEntries(SECTIONS.map((s) => [s.id, s]));
   const GROUPS = [
@@ -1598,7 +1688,7 @@
     ['Agents & models', ['agents', 'agent-clis', 'memory', 'model-accounts', 'antigravity', 'agy-cli', 'claude', 'claude-page', 'opencode', 'opencode-page', 'codex', 'deepseek']],
     ['Tools & runtime', ['plugins', 'slash', 'skills', 'terminal', 'commands', 'diagnostics']],
     ['Data & privacy', ['backups', 'data-protection', 'opencode-config']],
-    ['Assistant', ['jarvis']],
+    ['Assistant', ['automations', 'jarvis']],
     ['Linux runtime', ['termux', 'termux-api', 'x11', 'rea', 'android-dev']],
     ['System', ['changelog', 'about']]
   ];
@@ -1768,14 +1858,25 @@
         const input = $('#memAddInput');
         const text = String(input?.value || '').trim();
         if (!text) { notify('Type something to remember first'); break; }
-        window.PDLMemory?.addEntry?.(text);
+        const scopeSel = String(document.getElementById('memScopeSelect')?.value || 'global');
+        const projectId = window.PDLChat?.projectId?.() || window.PDLVault?.loadSettings?.()?.lastProject || '';
+        if (scopeSel === 'project' && !projectId) { notify('No project is open. Switch to Global or open a project first.'); break; }
+        window.PDLMemory?.addEntry?.(text, { scope: scopeSel, projectId });
         if (input) input.value = '';
-        notify('Memory saved');
+        notify(scopeSel === 'project' ? 'Project memory saved' : 'Memory saved');
         render('memory');
         break;
       }
       case 'memory-toggle': window.PDLMemory?.setAutoCapture?.(!window.PDLMemory?.isAutoCapture?.()); render('memory'); break;
+      case 'memory-pin': {
+        const id = source?.dataset?.memoryId;
+        const pinned = source?.dataset?.memoryPinned === '1';
+        window.PDLMemory?.pinEntry?.(id, !pinned);
+        render('memory');
+        break;
+      }
       case 'memory-delete': window.PDLMemory?.removeEntry?.(source?.dataset?.memoryId); render('memory'); break;
+      case 'memory-clear-global': window.PDLMemory?.clear?.({ scope: 'global' }); render('memory'); break;
       case 'memory-clear': window.PDLMemory?.clear?.(); render('memory'); break;
       case 'provider-toggle': window.PDLProviders?.setEnabled?.(source?.dataset?.provider, !window.PDLProviders?.isEnabled?.(source?.dataset?.provider)); render('model-accounts'); break;
       case 'provider-signout': await window.PDLProviders?.signOutProvider?.(source?.dataset?.provider); notify('Signed out'); render('model-accounts'); break;
@@ -1796,6 +1897,43 @@
       case 'factory-reset': factoryReset(); break;
       case 'jarvis-listen': startListening(); break;
       case 'jarvis-test': testVoice(); break;
+      case 'automation-add': {
+        const title = String(document.getElementById('autoTitle')?.value || '').trim() || 'Reminder';
+        const type = String(document.getElementById('autoType')?.value || 'reminder');
+        const text = String(document.getElementById('autoText')?.value || '').trim();
+        const kind = String(document.getElementById('autoKind')?.value || 'once');
+        const at = String(document.getElementById('autoAt')?.value || '');
+        const everyMinutes = Math.max(1, Number(document.getElementById('autoEvery')?.value || 60));
+        if (kind === 'once' && !at) { notify('Pick a date/time for a one-time reminder'); break; }
+        const schedule = kind === 'interval' ? { kind, everyMinutes } : { kind, at: new Date(at).toISOString() };
+        const item = { title, type, text, schedule, enabled: true, createdAt: Date.now() };
+        item.nextRunAt = window.PDLAutomation?.computeNextRun?.(item, Date.now()) || null;
+        window.PDLAutomation?.upsert?.(item);
+        notify('Automation saved');
+        render('automations');
+        break;
+      }
+      case 'automation-toggle': {
+        const id = source?.dataset?.automationId;
+        const enabled = source?.dataset?.automationEnabled === '1';
+        window.PDLAutomation?.setEnabled?.(id, !enabled);
+        render('automations');
+        break;
+      }
+      case 'automation-delete':
+        window.PDLAutomation?.remove?.(source?.dataset?.automationId);
+        render('automations');
+        break;
+      case 'automation-run': {
+        const id = source?.dataset?.automationId;
+        const item = (window.PDLAutomation?.list?.() || []).find((x) => x.id === id);
+        if (!item) break;
+        window.PDLAutomation?.markRan?.(id, Date.now());
+        try { window.dispatchEvent(new CustomEvent('pdl:toast', { detail: { message: `Automation: ${item.title}${item.text ? ' — ' + item.text.slice(0, 120) : ''}` } })); } catch {}
+        notify('Automation ran');
+        render('automations');
+        break;
+      }
       case 'check-updates': checkUpdates(); break;
       case 'updater-install': window.PDLUpdater?.startInstall?.(); break;
       case 'updater-install-now': window.PDLUpdater?.verifyAndInstall?.(); break;
@@ -2408,14 +2546,52 @@
     show('#updaterInstallNowBtn', hasPendingVerified && s.status !== 'installed' && s.status !== 'key_mismatch');
     show('#updaterPermissionBtn', s.status === 'needs_permission');
     show('#updaterRestartBtn', s.status === 'installed');
-    show('#updaterReleaseBtn', ['available', 'ready_to_install', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error'].includes(s.status));
+    show('#updaterReleaseBtn', ['available', 'ready_to_install', 'needs_permission', 'key_mismatch', 'browser_fallback', 'error', 'up_to_date'].includes(s.status) && !!(s.releasePageUrl || s.releaseInfo));
+
+    const currentEl = $('#updateCurrentVer');
+    if (currentEl) currentEl.textContent = `v${s.currentVersion || APP_VERSION}`;
+    const latestEl = $('#updateLatestVer');
+    if (latestEl) latestEl.textContent = s.latestVersion ? `v${s.latestVersion}` : 'Not checked yet';
+
+    const badgeEl = $('#updateStatusBadge');
+    if (badgeEl) {
+      const map = {
+        idle: ['unknown', 'Not checked'],
+        checking: ['warn', 'Checking…'],
+        up_to_date: ['ok', 'Up to date'],
+        available: ['warn', `Update available (v${s.latestVersion || '?'})`],
+        needs_permission: ['warn', 'Permission needed'],
+        downloading: ['warn', `Downloading ${Math.max(0, Math.min(100, Number(s.percent) || 0))}%`],
+        verifying: ['warn', 'Verifying…'],
+        ready_to_install: ['warn', 'Ready to install'],
+        installing: ['warn', 'Installing…'],
+        installed: ['ok', 'Installed — restart'],
+        key_mismatch: ['bad', 'Signing key mismatch'],
+        browser_fallback: ['warn', 'Manual install needed'],
+        error: ['bad', 'Check failed']
+      };
+      const [cls, label] = map[s.status] || ['unknown', s.status || 'Unknown'];
+      badgeEl.innerHTML = `<span class="status ${cls}"><span class="dot"></span><span>${esc(label)}</span></span>`;
+    }
+
+    const checkBtn = $('#updaterCheckBtn');
+    if (checkBtn) {
+      checkBtn.disabled = s.status === 'checking' || s.status === 'downloading' || s.status === 'verifying';
+      checkBtn.textContent = s.status === 'checking' ? 'Checking…' : 'Check for updates';
+    }
+
     if (probe) {
-      const latest = s.latestVersion ? `Latest version: ${s.latestVersion}. ` : '';
       const percent = s.status === 'downloading' || s.status === 'verifying' || s.status === 'installing'
         ? ` (${Math.max(0, Math.min(100, Number(s.percent) || 0))}%)`
         : '';
-      probe.textContent = `${latest}${s.message || `Current version v${APP_VERSION}.`}${percent}`;
+      probe.textContent = `${s.message || `Current version v${APP_VERSION}.`}${percent}`;
     }
+
+    const wrap = $('#updateChangelogWrap');
+    const bodyEl = $('#updateChangelog');
+    const body = String(s.releaseInfo?.body || '').trim();
+    if (wrap) wrap.hidden = !body;
+    if (bodyEl) bodyEl.textContent = body;
   }
 
   async function checkUpdates() {

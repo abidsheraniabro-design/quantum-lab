@@ -131,14 +131,18 @@
       || assets.find((a) => /\.apk$/i.test(a.name))
       || null;
     const sums = assets.find((a) => /^SHA256SUMS(\.txt)?$/i.test(a.name)) || null;
+    const body = String(releaseJson?.body || '').trim();
     return {
       tag: String(releaseJson?.tag_name || ''),
+      name: String(releaseJson?.name || releaseJson?.tag_name || ''),
       version: parseSemver(releaseJson?.tag_name)?.raw || String(releaseJson?.tag_name || '').replace(/^v/i, ''),
       releasePageUrl: String(releaseJson?.html_url || FALLBACK_RELEASE_URL),
       apkName: apk?.name || 'quantum-lab-release.apk',
       apkUrl: apk?.browser_download_url || '',
       apkSize: Number(apk?.size || 0),
-      sha256SumsUrl: sums?.browser_download_url || ''
+      sha256SumsUrl: sums?.browser_download_url || '',
+      publishedAt: String(releaseJson?.published_at || releaseJson?.created_at || ''),
+      body: body.slice(0, 4000)
     };
   }
 

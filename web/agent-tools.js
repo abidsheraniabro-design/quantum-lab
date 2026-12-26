@@ -13,9 +13,10 @@
     auto_safe: 'Auto safe',
     plan_only: 'Plan only'
   };
-  const READ_TOOLS = new Set(['list_files', 'read_file']);
-  const MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'mkdir', 'install_package']);
-  const SHELL_TOOLS = new Set(['shell_exec', 'install_package']);
+  const READ_TOOLS = new Set(['list_files', 'read_file', 'web_fetch', 'plan_todo']);
+  const MUTATION_TOOLS = new Set(['write_file', 'edit_file', 'delete_file', 'mkdir', 'install_package', 'git', 'plan_todo']);
+  const SHELL_TOOLS = new Set(['shell_exec', 'install_package', 'git']);
+  const PLAN_SAFE_TOOLS = new Set(['plan_todo']); // allowed even in plan_only
 
   const runtime = {
     root: '/workspace',
@@ -682,6 +683,58 @@
         const timeoutMs = requirePositiveNumber(args.timeoutMs, 'timeoutMs', { fallback: 300000, max: 600000 });
         return { package: pkg, manager, timeoutMs };
       }
+      case 'git': {
+        const action = String(args.action || '').trim().toLowerCase();
+        const allowed = ['status','diff','log','branch','show','add','commit','push','pull','fetch','remote'];
+        if (!allowed.includes(action)) throw new ToolInputError(`git action must be one of: ${allowed.join(', ')}`);
+        const safeArg = (v, label) => {
+          const sv = String(v == null ? '' : v).trim();
+          if (!sv) return '';
+          if (/[\x00\r\n]/.test(sv)) throw new ToolInputError(`${label} contains invalid characters`);
+          if (/[;&|`$><(){}!]/.test(sv)) throw new ToolInputError(`${label} contains unsafe shell characters`);
+          if (sv.length > 500) throw new ToolInputError(`${label} is too long`);
+          return sv;
+        };
+        const extra = safeArg(args.args, 'args');
+        const message = String(args.message == null ? '' : args.message);
+        if (action === 'commit' && !message.trim()) throw new ToolInputError('commit message is required');
+        if (message.length > 2000) throw new ToolInputError('message is too long');
+        if (/[\x00]/.test(message)) throw new ToolInputError('message contains invalid characters');
+        const remote = safeArg(args.remote || ((action === 'push' || action === 'pull' || action === 'fetch') ? 'origin' : ''), 'remote');
+        const branch = safeArg(args.branch, 'branch');
+        const timeoutMs = requirePositiveNumber(args.timeoutMs, 'timeoutMs', { fallback: 120000, max: 600000 });
+        return { action, args: extra, message, remote, branch, timeoutMs };
+      }
+      case 'web_fetch': {
+        const url = requireStringArg(args, 'url');
+        let parsed;
+        try { parsed = new URL(url); } catch { throw new ToolInputError('url must be a valid URL'); }
+        if (!['http:', 'https:'].includes(parsed.protocol)) throw new ToolInputError('only http(s) URLs are allowed');
+        const host = String(parsed.hostname || '').toLowerCase();
+        const isPrivateIp = (h) => /^(127\.|10\.|192\.168\.|172\.(1[6-9]|2\d|3[0-1])\.|169\.254\.|0\.)/.test(h) || h === '::1' || h === '0.0.0.0';
+        if (host === 'localhost' || host.endsWith('.local') || host.endsWith('.internal') || isPrivateIp(host)) {
+          throw new ToolInputError('local/private URLs are not allowed');
+        }
+        const method = String(args.method || 'GET').toUpperCase();
+        if (!['GET', 'POST'].includes(method)) throw new ToolInputError('method must be GET or POST');
+        const body = typeof args.body === 'string' ? args.body : '';
+        if (body.length > 200000) throw new ToolInputError('body is too large');
+        const maxChars = requirePositiveNumber(args.maxChars, 'maxChars', { fallback: 20000, max: 200000 });
+        const headers = (args.headers && typeof args.headers === 'object' && !Array.isArray(args.headers)) ? args.headers : {};
+        return { url: parsed.toString(), method, headers, body, maxChars };
+      }
+      case 'plan_todo': {
+        const action = String(args.action || '').trim().toLowerCase();
+        const allowed = ['list','add','update','remove','clear','set'];
+        if (!allowed.includes(action)) throw new ToolInputError(`plan_todo action must be one of: ${allowed.join(', ')}`);
+        const text = String(args.text == null ? '' : args.text).trim().slice(0, 500);
+        const id = String(args.id == null ? '' : args.id).trim().slice(0, 80);
+        const done = typeof args.done === 'boolean' ? args.done : null;
+        const items = Array.isArray(args.items) ? args.items.map((t) => String(t || '').trim().slice(0, 500)).filter(Boolean).slice(0, 100) : null;
+        if (action === 'add' && !text) throw new ToolInputError('text is required for add');
+        if ((action === 'update' || action === 'remove') && !id) throw new ToolInputError('id is required');
+        return { action, text, id, done, items };
+      }
       default:
         throw new ToolInputError(`Unknown agent tool: ${name}`);
     }
@@ -929,6 +982,25 @@
         const res = await runShellCommand(command, { timeoutMs: args.timeoutMs, signal: options.signal || null, options, event: 'agent.install_package', toolName });
         return { ...res, package: args.package, manager: args.manager, command };
       }
+      if (toolName === 'git') {
+        const a = args;
+        const q = (v) => `'${String(v).replace(/'/g, `'\\''`)}'`;
+        let command = '';
+        if (a.action === 'status') command = `git status${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'diff') command = `git diff${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'log') command = `git log --oneline -n 20${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'branch') command = `git branch${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'show') command = `git show${a.args ? ' ' + a.args : ' --stat --oneline HEAD'}`;
+        else if (a.action === 'add') command = `git add ${a.args || '.'}`;
+        else if (a.action === 'commit') command = `git commit -m ${q(a.message)}${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'push') command = `git push ${a.remote || 'origin'}${a.branch ? ' ' + q(a.branch) : ''}${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'pull') command = `git pull ${a.remote || 'origin'}${a.branch ? ' ' + q(a.branch) : ''}${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'fetch') command = `git fetch ${a.remote || 'origin'}${a.branch ? ' ' + q(a.branch) : ''}${a.args ? ' ' + a.args : ''}`;
+        else if (a.action === 'remote') command = `git remote ${a.args || '-v'}`;
+        else return { ok: false, error: `Unsupported git action: ${a.action}` };
+        const res = await runShellCommand(command, { timeoutMs: a.timeoutMs, signal: options.signal || null, options, event: 'agent.shell.exec', toolName: 'git' });
+        return { ...res, action: a.action, command };
+      }
 
       if (options.signal?.aborted) {
         audit(eventName, { ...auditBase, status: 'stopped' });
@@ -975,6 +1047,65 @@
           audit(eventName, { ...auditBase, status: 'denied', error: 'denied by user' });
           return denial('denied by user');
         }
+      }
+
+      if (toolName === 'web_fetch') {
+        try {
+          const controller = typeof AbortController !== 'undefined' ? new AbortController() : null;
+          const timeout = setTimeout(() => { try { controller?.abort(); } catch {} }, 20000);
+          const res = await fetch(args.url, {
+            method: args.method,
+            headers: args.headers || {},
+            body: args.method === 'POST' ? (args.body || '') : undefined,
+            signal: controller?.signal
+          }).finally(() => clearTimeout(timeout));
+          const ct = String(res.headers.get('content-type') || '');
+          let text = await res.text();
+          const truncated = text.length > args.maxChars;
+          if (truncated) text = text.slice(0, args.maxChars);
+          audit(eventName, { ...auditBase, status: 'done', url: args.url });
+          return { ok: res.ok, status: res.status, url: args.url, contentType: ct, content: text, truncated, preset: policy.preset };
+        } catch (err) {
+          const message = sanitizeError(err);
+          audit(eventName, { ...auditBase, status: 'error', error: message, url: args.url });
+          return { ok: false, error: message, url: args.url };
+        }
+      }
+
+      if (toolName === 'plan_todo') {
+        const key = `ql.plan_todo.v1.${projectId || 'default'}`;
+        const readTodos = () => {
+          try { const raw = JSON.parse(localStorage.getItem(key) || '[]'); return Array.isArray(raw) ? raw : []; } catch { return []; }
+        };
+        const writeTodos = (items) => { try { localStorage.setItem(key, JSON.stringify(items.slice(0, 200))); } catch {} };
+        let todos = readTodos();
+        if (args.action === 'list') {
+          // read-only
+        } else if (args.action === 'add') {
+          todos.push({ id: `todo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,6)}`, text: args.text, done: false, at: Date.now() });
+          writeTodos(todos);
+        } else if (args.action === 'update') {
+          const t = todos.find((x) => x.id === args.id);
+          if (!t) return { ok: false, error: `Todo not found: ${args.id}` };
+          if (args.text) t.text = args.text;
+          if (args.done !== null) t.done = !!args.done;
+          t.updatedAt = Date.now();
+          writeTodos(todos);
+        } else if (args.action === 'remove') {
+          const before = todos.length;
+          todos = todos.filter((x) => x.id !== args.id);
+          if (todos.length === before) return { ok: false, error: `Todo not found: ${args.id}` };
+          writeTodos(todos);
+        } else if (args.action === 'clear') {
+          todos = [];
+          writeTodos(todos);
+        } else if (args.action === 'set') {
+          const items = Array.isArray(args.items) ? args.items : [];
+          todos = items.map((text) => ({ id: `todo_${Date.now().toString(36)}_${Math.random().toString(36).slice(2,6)}`, text: String(text), done: false, at: Date.now() }));
+          writeTodos(todos);
+        }
+        audit(eventName, { ...auditBase, status: 'done', todoCount: todos.length });
+        return { ok: true, action: args.action, todos, count: todos.length, preset: policy.preset };
       }
 
       // Confinement runs before any filesystem access (including realpath/symlink checks).
@@ -1182,6 +1313,55 @@
           timeoutMs: { type: 'number' }
         },
         required: ['package'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'git',
+      description: 'Run a safe git/gh action in the active project workspace (status, diff, log, branch, show, add, commit, push, pull, fetch, remote). Commands go through the same permission and dangerous-command gate as shell_exec.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['status','diff','log','branch','show','add','commit','push','pull','fetch','remote'] },
+          args: { type: 'string', description: 'Optional safe extra args (e.g. file path, branch name, --staged). No shell metacharacters.' },
+          message: { type: 'string', description: 'Commit message (required for commit).' },
+          remote: { type: 'string', description: 'Remote name for push/pull/fetch (default origin).' },
+          branch: { type: 'string', description: 'Branch name for push/pull/fetch/checkout-like actions.' },
+          timeoutMs: { type: 'number' }
+        },
+        required: ['action'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'web_fetch',
+      description: 'Fetch an http(s) URL and return the response text (read-only). Useful for docs/APIs. Local/private URLs are blocked.',
+      parameters: {
+        type: 'object',
+        properties: {
+          url: { type: 'string', description: 'http(s) URL to fetch.' },
+          method: { type: 'string', enum: ['GET', 'POST'] },
+          headers: { type: 'object', description: 'Optional request headers.' },
+          body: { type: 'string', description: 'Optional request body for POST.' },
+          maxChars: { type: 'number', description: 'Max chars to return (default 20000).' }
+        },
+        required: ['url'],
+        additionalProperties: false
+      }
+    },
+    {
+      name: 'plan_todo',
+      description: 'Read or update a simple project todo/plan list (local). Use it to plan steps and track progress. Allowed in Plan only mode.',
+      parameters: {
+        type: 'object',
+        properties: {
+          action: { type: 'string', enum: ['list','add','update','remove','clear','set'] },
+          text: { type: 'string', description: 'Todo text (for add/update).' },
+          id: { type: 'string', description: 'Todo id (for update/remove).' },
+          done: { type: 'boolean', description: 'Mark done/undone (for update).' },
+          items: { type: 'array', description: 'Full list of todo strings (for set).' }
+        },
+        required: ['action'],
         additionalProperties: false
       }
     }
