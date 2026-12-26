@@ -1880,9 +1880,14 @@ html.theme-light .ql-hud { background: rgba(255, 255, 255, 0.94); }
 
 /* Thinking block */
 .ai-reason.ai-think { margin: 5px 0; }
-.ai-think summary { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 99px; border: 1px solid rgba(139, 149, 255, 0.25); background: var(--violet-soft); font-family: var(--mono); font-size: 9.5px; color: var(--violet); }
-.ai-think-glyph { font-size: 11px; }
-.ai-think pre { margin-top: 5px; }
+.ai-think summary { display: inline-flex; align-items: center; gap: 5px; padding: 5px 9px; border-radius: 99px; border: 1px solid rgba(139, 149, 255, 0.25); background: var(--violet-soft); font-family: var(--mono); font-size: 9.5px; color: var(--violet); max-width: 100%; }
+.ai-think-glyph { font-size: 11px; flex: 0 0 auto; }
+.ai-think-label { min-width: 0; }
+.ai-think-preview { color: var(--muted); font-size: 9px; margin-left: 4px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 220px; display: inline-block; vertical-align: bottom; }
+.ai-think-body { position: relative; margin-top: 5px; }
+.ai-think pre { margin: 0; white-space: pre-wrap; background: rgba(0, 0, 0, 0.25); border-radius: 8px; padding: 8px; font-size: 10.5px; max-height: min(38vh, 320px); overflow: auto; line-height: 1.45; }
+.ai-think.is-live pre { border-color: rgba(139, 149, 255, 0.2); }
+.ai-think-body::after { content: ''; position: absolute; left: 0; right: 0; bottom: 0; height: 18px; pointer-events: none; background: linear-gradient(to bottom, rgba(0,0,0,0), rgba(0,0,0,0.18)); border-radius: 0 0 8px 8px; }
 
 /* ---------- v1.6.1: context memory, usage bar and working strip ---------- */
 .ai-thread-footer { display: flex; flex-direction: column; gap: 8px; margin-top: 2px; }

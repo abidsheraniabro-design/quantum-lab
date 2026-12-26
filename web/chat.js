@@ -38,7 +38,7 @@
     projectId: null,
     sessions: [],
     activeId: null,
-    prefs: { useContext: true, plan: false, reasoning: 'auto', auto: true, allowAll: false, effort: 'default', thinking: true },
+    prefs: { useContext: true, plan: false, reasoning: 'auto', auto: true, allowAll: false, effort: 'default', thinking: true, keepThinkingExpanded: false },
     attachments: [],
     speech: null,
     renderTimer: null,
@@ -91,6 +91,7 @@
       allowAll: false,
       effort: 'default',
       thinking: true,
+      keepThinkingExpanded: false,
       ...(prefs && typeof prefs === 'object' ? prefs : {})
     };
   }
@@ -583,25 +584,40 @@
   function lastActionPreview(assistant) {
     const events = Array.isArray(assistant?.toolEvents) ? assistant.toolEvents : [];
     const last = events[events.length - 1];
+    const lastStatus = last?.status || 'pending';
+    const toolRunning = !!last && ['pending', 'requesting', 'running'].includes(lastStatus);
+    if (toolRunning) {
+      const name = String(last.name || 'tool');
+      const detail = last.command || last.args?.url || last.args?.selector || last.args?.text || '';
+      const brief = clipAction(detail || name, 72);
+      if (lastStatus === 'pending' || lastStatus === 'requesting') {
+        return last.approval === 'requesting' || lastStatus === 'requesting'
+          ? `Awaiting approval: ${clipAction(name, 50)}`
+          : `Queued: ${brief}`;
+      }
+      return `${last.command ? 'Running' : `Tool ${name}`}: ${brief}`;
+    }
+    // No tool currently running: prefer latest thinking line when available.
+    const segs = Array.isArray(assistant?.reasoningSegments) ? assistant.reasoningSegments : [];
+    const openSeg = [...segs].reverse().find((s) => s && s.open && s.text);
+    const segForPreview = openSeg || [...segs].reverse().find((s) => s && s.text);
+    const reasoningText = segForPreview?.text || assistant?.reasoning || '';
+    if (reasoningText && !assistant?.text) {
+      const lines = String(reasoningText).split('\n').filter((line) => line.trim());
+      return `Thinking: ${clipAction(lines[lines.length - 1] || '', 72)}`;
+    }
+    if (reasoningText && segs.some((s) => s && s.open)) {
+      const lines = String(reasoningText).split('\n').filter((line) => line.trim());
+      return `Thinking: ${clipAction(lines[lines.length - 1] || '', 72)}`;
+    }
     if (last) {
       const name = String(last.name || 'tool');
       const detail = last.command || last.args?.url || last.args?.selector || last.args?.text || '';
       const brief = clipAction(detail || name, 72);
-      const status = last.status || 'pending';
-      if (status === 'pending' || status === 'requesting') {
-        return last.approval === 'requesting' || status === 'requesting'
-          ? `Awaiting approval: ${clipAction(name, 50)}`
-          : `Queued: ${brief}`;
-      }
-      if (status === 'running') return `${last.command ? 'Running' : `Tool ${name}`}: ${brief}`;
-      if (status === 'error') return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief} · failed`;
-      if (status === 'denied') return `Denied: ${clipAction(name, 50)}`;
-      if (status === 'stopped') return `Stopped: ${clipAction(name, 50)}`;
+      if (lastStatus === 'error') return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief} · failed`;
+      if (lastStatus === 'denied') return `Denied: ${clipAction(name, 50)}`;
+      if (lastStatus === 'stopped') return `Stopped: ${clipAction(name, 50)}`;
       return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief}`;
-    }
-    if (assistant?.reasoning && !assistant?.text) {
-      const lines = String(assistant.reasoning).split('\n').filter((line) => line.trim());
-      return `Thinking: ${clipAction(lines[lines.length - 1] || '', 72)}`;
     }
     if (assistant?.text) return 'Writing response…';
     return 'Waiting for model…';
@@ -673,6 +689,18 @@
       </details>`;
   }
 
+  function tickLiveReasoningLabels() {
+    const session = active();
+    const assistant = activeAssistant(session);
+    if (!assistant || !assistant.streaming || runtime.prefs.thinking === false) return;
+    const segs = Array.isArray(assistant.reasoningSegments) ? assistant.reasoningSegments : [];
+    segs.forEach((seg, idx) => {
+      if (!seg || !seg.open) return;
+      const label = document.querySelector?.(`[data-mid="${assistant.id}"] .ai-reason.ai-think[data-reason-seg="${idx}"] .ai-think-label`);
+      if (label) label.textContent = reasoningSummaryText(seg, { live: true });
+    });
+  }
+
   function renderWorkingStrip() {
     const strip = $('#aiWorkingStrip');
     if (!strip) return;
@@ -690,6 +718,7 @@
         const timeEl = document.querySelector?.(`.ai-usage-bar[data-usage-mid="${assistant.id}"] .ai-usage-time`);
         if (timeEl) timeEl.textContent = `◷ ${formatDuration(Date.now() - (assistant.startedAt || Date.now()))}`;
       } catch { /* ignore */ }
+      try { tickLiveReasoningLabels(); } catch { /* ignore */ }
     }
   }
 
@@ -1062,12 +1091,106 @@
     return `<div class="ai-tools" aria-label="Tool activity">${rows}</div>`;
   }
 
+  const REASONING_MAX_CHARS = 16000;
+  const REASONING_PREVIEW_CHARS = 80;
+
+  function reasoningSegments(message) {
+    if (!message) return [];
+    if (Array.isArray(message.reasoningSegments) && message.reasoningSegments.length) return message.reasoningSegments;
+    // Backward compat: old messages only have `reasoning` string.
+    if (message.reasoning) {
+      message.reasoningSegments = [{
+        text: String(message.reasoning),
+        startedAt: message.at || Date.now(),
+        endedAt: message.at || Date.now(),
+        durationMs: 0,
+        collapsed: true,
+        userToggled: false
+      }];
+      return message.reasoningSegments;
+    }
+    return [];
+  }
+
+  function openReasoningSegment(message) {
+    if (!message) return null;
+    if (!Array.isArray(message.reasoningSegments)) message.reasoningSegments = [];
+    const segs = message.reasoningSegments;
+    const last = segs[segs.length - 1];
+    if (last && last.open) return last;
+    const seg = { text: '', startedAt: Date.now(), endedAt: 0, durationMs: 0, collapsed: false, userToggled: false, open: true, id: `rs_${Date.now().toString(36)}_${segs.length}` };
+    segs.push(seg);
+    return seg;
+  }
+
+  function closeReasoningSegment(message, { forceCollapse = true } = {}) {
+    if (!message || !Array.isArray(message.reasoningSegments)) return;
+    const last = message.reasoningSegments[message.reasoningSegments.length - 1];
+    if (!last || !last.open) return;
+    last.open = false;
+    last.endedAt = Date.now();
+    last.durationMs = Math.max(0, (last.endedAt - (last.startedAt || last.endedAt)));
+    if (forceCollapse && !last.userToggled && runtime.prefs.keepThinkingExpanded !== true) {
+      last.collapsed = true;
+    }
+  }
+
+  function appendReasoningDelta(message, piece) {
+    if (!message || !piece) return;
+    const seg = openReasoningSegment(message);
+    seg.text += piece;
+    if (seg.text.length > REASONING_MAX_CHARS) {
+      const cut = seg.text.length - REASONING_MAX_CHARS;
+      seg.text = '…(earlier thinking truncated)\n' + seg.text.slice(-REASONING_MAX_CHARS);
+      seg.truncated = true;
+      void cut;
+    }
+    // Keep legacy concatenated field for working strip / compat.
+    message.reasoning = (message.reasoning || '') + piece;
+    if (message.reasoning.length > REASONING_MAX_CHARS * 2) {
+      message.reasoning = message.reasoning.slice(-REASONING_MAX_CHARS * 2);
+    }
+  }
+
+  function finalizeReasoningSegments(message) {
+    closeReasoningSegment(message, { forceCollapse: true });
+  }
+
+  function reasoningElapsedLabel(seg, now = Date.now()) {
+    const ms = seg.open ? Math.max(0, now - (seg.startedAt || now)) : Math.max(0, Number(seg.durationMs) || 0);
+    if (ms < 1000) return `${Math.max(0, Math.round(ms / 100)) / 10}s`;
+    return `${(ms / 1000).toFixed(ms < 10000 ? 1 : 0)}s`;
+  }
+
+  function reasoningSummaryText(seg, { live = false } = {}) {
+    const chars = (seg.text || '').length;
+    const elapsed = reasoningElapsedLabel(seg);
+    if (live) return `Thinking… · ${elapsed} · ${chars.toLocaleString()} chars`;
+    const dur = Math.max(1, Math.round((Number(seg.durationMs) || 0) / 1000));
+    return `Thought for ${dur}s · ${chars.toLocaleString()} chars · tap to view`;
+  }
+
+  function reasoningPreview(seg) {
+    const raw = String(seg.text || '').replace(/\s+/g, ' ').trim();
+    if (!raw) return 'Thinking process';
+    return raw.slice(0, REASONING_PREVIEW_CHARS) + (raw.length > REASONING_PREVIEW_CHARS ? '…' : '');
+  }
+
   function reasoningHtml(message) {
     if (runtime.prefs.thinking === false) return '';
-    if (!message || !message.reasoning) return '';
-    const chars = message.reasoning.length;
-    const title = message.streaming ? 'Thinking…' : 'Thought';
-    return `<details class="ai-reason ai-think"><summary><span class="ai-think-glyph">✧</span> ${title} · ${chars} chars</summary><pre>${esc(message.reasoning)}</pre></details>`;
+    if (!message) return '';
+    const segs = reasoningSegments(message);
+    if (!segs.length) return '';
+    return segs.map((seg, idx) => {
+      const live = !!(message.streaming && seg.open);
+      const collapsed = live ? false : (seg.collapsed !== false);
+      const summary = live ? reasoningSummaryText(seg, { live: true }) : reasoningSummaryText(seg, { live: false });
+      const preview = !live && collapsed ? ` <span class="ai-think-preview">${esc(reasoningPreview(seg))}</span>` : '';
+      return `<details class="ai-reason ai-think${live ? ' is-live' : ''}" data-reason-seg="${idx}"${collapsed && !live ? '' : ' open'}>
+        <summary><span class="ai-think-glyph">✧</span> <span class="ai-think-label">${esc(summary)}</span>${preview}</summary>
+        <div class="ai-think-body"><pre>${esc(seg.text || '')}</pre></div>
+      </details>`;
+    }).join('');
   }
 
   function assistantMessageHtml(message, isLast, session = active()) {
@@ -1171,22 +1294,71 @@
     const bubble = node?.querySelector('[data-bubble]');
     if (!node || !bubble) { renderThread(); return; }
     bubble.innerHTML = (message.text ? md(message.text) : (message.kind === 'terminal' ? '' : typingHtml()));
-    if (message.reasoning && runtime.prefs.thinking !== false) {
-      let reason = node.querySelector('.ai-reason');
-      if (!reason) {
-        reason = document.createElement('details');
-        reason.className = 'ai-reason ai-think';
-        reason.innerHTML = '<summary><span class="ai-think-glyph">✧</span> <span class="ai-think-label"></span></summary><pre></pre>';
-        node.insertBefore(reason, bubble);
+
+    // Reasoning segments (multiple, live)
+    if (runtime.prefs.thinking !== false) {
+      const segs = reasoningSegments(message);
+      // Remove old single-block nodes that don't match segment model if needed
+      const existing = Array.from(node.querySelectorAll('.ai-reason.ai-think[data-reason-seg]'));
+      // Rebuild if count mismatches (simple/robust)
+      if (existing.length !== segs.length) {
+        node.querySelectorAll('.ai-reason.ai-think').forEach((el) => el.remove());
+        const html = reasoningHtml(message);
+        if (html) bubble.insertAdjacentHTML('beforebegin', html);
+      } else {
+        segs.forEach((seg, idx) => {
+          const el = node.querySelector(`.ai-reason.ai-think[data-reason-seg="${idx}"]`);
+          if (!el) return;
+          const live = !!(message.streaming && seg.open);
+          el.classList.toggle('is-live', live);
+          if (live) {
+            el.open = true;
+          } else {
+            // respect user toggle; auto-collapsed segments stay collapsed
+            if (!seg.userToggled) el.open = !seg.collapsed;
+          }
+          const label = el.querySelector('.ai-think-label');
+          const summary = live ? reasoningSummaryText(seg, { live: true }) : reasoningSummaryText(seg, { live: false });
+          if (label) label.textContent = summary;
+          const preview = el.querySelector('.ai-think-preview');
+          if (!live && (seg.collapsed !== false) && !seg.userToggled) {
+            const ptxt = reasoningPreview(seg);
+            if (preview) preview.textContent = ptxt;
+            else {
+              const s = el.querySelector('summary');
+              if (s) {
+                const span = document.createElement('span');
+                span.className = 'ai-think-preview';
+                span.textContent = ptxt;
+                s.appendChild(span);
+              }
+            }
+          } else if (preview) {
+            preview.remove();
+          }
+          const pre = el.querySelector('pre');
+          if (pre) {
+            const next = seg.text || '';
+            if (pre.textContent !== next) pre.textContent = next;
+          }
+          if (live) {
+            const body = el.querySelector('.ai-think-body');
+            if (body) {
+              const nearBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 40;
+              if (nearBottom || !body.dataset.userScrolled) body.scrollTop = body.scrollHeight;
+            }
+          }
+        });
       }
-      const summary = reason.querySelector('summary');
-      if (summary) summary.innerHTML = `<span class="ai-think-glyph">✧</span> Thinking… · ${message.reasoning.length} chars`;
-      const pre = reason.querySelector('pre');
-      if (pre) pre.textContent = message.reasoning;
-    } else if (runtime.prefs.thinking === false) {
-      const reason = node.querySelector('.ai-reason');
-      if (reason) reason.remove();
+      // After rebuild, apply live scroll for any open live segment
+      node.querySelectorAll('.ai-reason.ai-think.is-live .ai-think-body').forEach((body) => {
+        const nearBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 40;
+        if (nearBottom || !body.dataset.userScrolled) body.scrollTop = body.scrollHeight;
+      });
+    } else {
+      node.querySelectorAll('.ai-reason.ai-think').forEach((el) => el.remove());
     }
+
     renderThreadFooter();
     const scroll = $('#aiChatScroll');
     if (scroll) {
@@ -1518,13 +1690,16 @@
             if (!piece) return;
             if (meta.reasoning) {
               if (thinkingEnabled) {
-                if (!roundThoughtStarted) {
+                const hadOpen = !!(assistant.reasoningSegments && assistant.reasoningSegments.length && assistant.reasoningSegments[assistant.reasoningSegments.length - 1].open);
+                if (!hadOpen) {
                   roundThoughtStarted = true;
                   assistant.thoughts = (Number(assistant.thoughts) || 0) + 1;
                 }
-                assistant.reasoning += piece;
+                appendReasoningDelta(assistant, piece);
               }
             } else {
+              // Answer/text delta: close any open thinking segment (auto-collapse).
+              if (thinkingEnabled) closeReasoningSegment(assistant, { forceCollapse: true });
               if (!roundDelta && textBeforeRound) {
                 assistant.text += '\n\n';
                 separatorAdded = true;
@@ -1540,7 +1715,9 @@
           const roundUsage = normalizeUsage(result.usage);
           if (roundUsage) assistant.usage = accumulateUsage(assistant.usage, roundUsage);
           if (result.reasoning && thinkingEnabled && !assistant.reasoning) {
-            assistant.reasoning = result.reasoning;
+            // Non-streamed reasoning (full result only): store as a single segment.
+            appendReasoningDelta(assistant, result.reasoning);
+            closeReasoningSegment(assistant, { forceCollapse: true });
             if (!assistant.thoughts) assistant.thoughts = 1;
           }
           if (result.fallbackFrom) assistant.fallbackFrom = result.fallbackFrom;
@@ -1549,6 +1726,8 @@
             if (result.model) assistant.model = result.model;
           }
           if (result.text && assistant.text === textBeforeRound) {
+            // Text arrived only in final result (no deltas) — close any open reasoning first.
+            if (thinkingEnabled) closeReasoningSegment(assistant, { forceCollapse: true });
             if (assistant.text) assistant.text += '\n\n';
             assistant.text += result.text;
             schedulePaint();
@@ -1557,6 +1736,8 @@
         void separatorAdded;
 
         const calls = Array.isArray(result?.toolCalls) ? result.toolCalls : [];
+        // End of this round's reasoning (tool boundary or final answer).
+        if (thinkingEnabled) closeReasoningSegment(assistant, { forceCollapse: true });
         if (!calls.length) break;
 
         loopMessages.push({
@@ -1702,6 +1883,8 @@
       runtime.renderTimer = null;
     }
     stopWorkingTimer();
+    // Close any open thinking segment and auto-collapse (unless user toggled).
+    try { finalizeReasoningSegments(assistant); } catch { /* ignore */ }
     assistant.streaming = false;
     assistant.stopped = !!stopped;
     assistant.at = Date.now();
@@ -2576,6 +2759,31 @@
       runtime.chatPinnedBottom = scroll.scrollHeight - scroll.scrollTop - scroll.clientHeight < 80;
     }, { passive: true });
 
+    // Thinking segment UX: remember manual toggles and user scroll inside thinking box.
+    $('#aiChatThread')?.addEventListener('toggle', (event) => {
+      const details = event.target?.closest?.('.ai-reason.ai-think[data-reason-seg]');
+      if (!details) return;
+      const msgNode = details.closest('[data-mid]');
+      const session = active();
+      if (!msgNode || !session) return;
+      const message = session.messages.find((m) => m.id === msgNode.dataset.mid);
+      if (!message) return;
+      const idx = Number(details.dataset.reasonSeg);
+      const seg = Array.isArray(message.reasoningSegments) ? message.reasoningSegments[idx] : null;
+      if (!seg) return;
+      seg.userToggled = true;
+      seg.collapsed = !details.open;
+      saveSessions();
+    }, true);
+
+    $('#aiChatThread')?.addEventListener('scroll', (event) => {
+      const body = event.target?.closest?.('.ai-think-body');
+      if (!body) return;
+      const nearBottom = (body.scrollHeight - body.scrollTop - body.clientHeight) < 40;
+      if (nearBottom) delete body.dataset.userScrolled;
+      else body.dataset.userScrolled = '1';
+    }, true);
+
     window.addEventListener('pdl:refresh-ai', () => {
       if (runtime.mounted) render();
     });
@@ -2629,6 +2837,21 @@
     workingState,
     tickWorking: () => renderWorkingStrip(),
     formatDuration,
-    formatTokens
+    formatTokens,
+    getAllowAll: () => !!runtime.prefs.allowAll,
+    getPrefs: () => ({ ...runtime.prefs }),
+    __test: {
+      reasoningSegments,
+      openReasoningSegment,
+      closeReasoningSegment,
+      appendReasoningDelta,
+      finalizeReasoningSegments,
+      reasoningHtml,
+      reasoningSummaryText,
+      workingState,
+      lastActionPreview,
+      _runtime: runtime,
+      _active: active
+    }
   };
 })();
