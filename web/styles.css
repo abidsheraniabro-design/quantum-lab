@@ -1598,7 +1598,7 @@ html.theme-light .ql-hud { background: rgba(255, 255, 255, 0.94); }
 .ai-top-status .dot.warn { background: var(--amber); }
 .ai-top-status .dot.busy { background: var(--violet); animation: pulse 1.1s infinite; }
 
-/* ---------- Circular Agent Icons, Clean Chat Layout & Agent Tools (v1.7.0) ---------- */
+/* ---------- Circular Agent Icons, Clean Chat Layout & Agent Tools (v1.7.3) ---------- */
 .ql-agent-circle {
   position: relative;
   display: inline-grid;
