@@ -399,7 +399,7 @@
       rateLimits: 'Configured model dependent',
       capabilities: ['agentic', 'code', 'local-cli'],
       models: [
-        { id: 'default', label: 'OpenCode Default', ctx: 'varies', free: true }
+        { id: 'opencode/deepseek-v4.1-flash-free', label: 'DeepSeek V4.1 Flash (free)', ctx: '128k', free: true, reasoning: true }
       ],
       docsUrl: 'https://opencode.ai/docs'
     },
@@ -1283,9 +1283,11 @@
     return ['low', 'medium', 'high'].includes(level) ? level : '';
   }
 
-  async function runHarnessWithFallback({ providerId, model, messages, system = '', onDelta = null, signal = null, effort = 'default', reasoning = 'auto', thinking = true }) {
+  async function runHarnessWithFallback({ providerId, model, messages, system = '', onDelta = null, onProgress = null, signal = null, effort = 'default', reasoning = 'auto', thinking = true }) {
     const bridge = window.PDLCliBridge;
-    const canUseBridge = !!bridge && typeof bridge.sendPrompt === 'function' &&
+    // The live-progress path needs rich JSON events from QLHarnesses.runPrompt;
+    // the older native bridge only forwards plain text deltas.
+    const canUseBridge = !onProgress && !!bridge && typeof bridge.sendPrompt === 'function' &&
       (typeof bridge.canUse === 'function' ? bridge.canUse(providerId) : bridge.isAvailable?.());
     if (canUseBridge) {
       let emitted = false;
@@ -1324,12 +1326,12 @@
     if (!window.QLHarnesses?.runPrompt) {
       throw new Error(`${providerId} requires the Android APK Ubuntu environment.`);
     }
-    return window.QLHarnesses.runPrompt({ providerId, model: model || 'default', messages, system, onDelta, signal, effort, reasoning, thinking });
+    return window.QLHarnesses.runPrompt({ providerId, model: model || 'default', messages, system, onDelta, onProgress, signal, effort, reasoning, thinking });
   }
 
   /* ---------------- non-streaming ---------------- */
 
-  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], effort = 'default', reasoning = 'auto', thinking = true }) {
+  async function callSingleProvider({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], effort = 'default', reasoning = 'auto', thinking = true, onProgress = null }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -1340,7 +1342,8 @@
         system,
         effort,
         reasoning,
-        thinking
+        thinking,
+        onProgress
       });
       recordUsage(providerId, 0, Math.round((res.text || '').length / 4));
       return { ...res, toolCalls: Array.isArray(res.toolCalls) ? res.toolCalls : [] };
@@ -1417,12 +1420,12 @@
     return { text: parsed.text, toolCalls: parsed.toolCalls, providerId, model: modelId, usage };
   }
 
-  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true }) {
+  async function complete({ providerId, model, messages, system = '', maxTokens = 2048, temperature = 0.25, tools = [], skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true, onProgress = null }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
     for (const pid of order) {
       try {
-        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking });
+        const out = await callSingleProvider({ providerId: pid, model, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking, onProgress });
         if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
         if (pid !== providerId) out.fallbackFrom = providerId;
         return out;
@@ -1433,7 +1436,7 @@
         const switched = await autoSwitchModel(providerId, model, err);
         if (switched) {
           try {
-            const out = await callSingleProvider({ providerId, model: switched, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking });
+            const out = await callSingleProvider({ providerId, model: switched, messages, system, maxTokens, temperature, tools, effort, reasoning, thinking, onProgress });
             if (!Array.isArray(out.toolCalls)) out.toolCalls = [];
             out.modelSwitchedFrom = model;
             return out;
@@ -1451,7 +1454,7 @@
 
   /* ---------------- streaming ---------------- */
 
-  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, effort = 'default', reasoning = 'auto', thinking = true }) {
+  async function streamSingleProvider({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, onProgress = null, signal, effort = 'default', reasoning = 'auto', thinking = true }) {
     const state = getProviderState(providerId);
     if (!state) throw new Error(`Unknown provider: ${providerId}`);
     if (state.isHarness) {
@@ -1461,6 +1464,7 @@
         messages,
         system,
         onDelta,
+        onProgress,
         signal,
         effort,
         reasoning,
@@ -1709,33 +1713,50 @@
     return { text, reasoning: reasoningText, toolCalls: streamToolCalls, providerId, model: modelId, usage };
   }
 
-  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, signal, skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true }) {
+  async function streamComplete({ providerId, model, messages, system = '', maxTokens = 3072, temperature = 0.3, tools = [], onDelta, onProgress = null, signal, skipFallback = false, effort = 'default', reasoning = 'auto', thinking = true }) {
     const order = skipFallback ? [providerId] : getFailoverOrder(providerId);
     let primaryErr = null;
 
-    // Buffer deltas from this provider; they are only emitted once the
-    // provider has succeeded, so a mid-stream failure can discard them.
+    // HTTP providers buffer deltas and only emit them after the provider
+    // succeeds, so a mid-stream failure can discard them. CLI harnesses stream
+    // live (and report tool/session progress) because the user is watching the
+    // CLI work in real time; once live text was emitted we cannot retract it.
     const attempt = async (pid, useModel) => {
+      const live = !!getProviderState(pid)?.isHarness;
       const deltas = [];
-      const res = await streamSingleProvider({
-        providerId: pid,
-        model: useModel,
-        messages,
-        system,
-        maxTokens,
-        temperature,
-        tools,
-        effort,
-        reasoning,
-        thinking,
-        onDelta: (delta, meta) => {
-          if (!delta) return;
-          if (meta && meta.reasoning && thinking === false) return;
-          deltas.push({ delta, meta: meta || {} });
-        },
-        signal
-      });
-      return { res, deltas };
+      let liveEmitted = false;
+      try {
+        const res = await streamSingleProvider({
+          providerId: pid,
+          model: useModel,
+          messages,
+          system,
+          maxTokens,
+          temperature,
+          tools,
+          effort,
+          reasoning,
+          thinking,
+          onProgress: live ? onProgress : null,
+          onDelta: (delta, meta) => {
+            if (!delta) return;
+            if (meta && meta.reasoning && thinking === false) return;
+            if (live) {
+              liveEmitted = true;
+              if (onDelta) onDelta(delta, meta || {});
+            } else {
+              deltas.push({ delta, meta: meta || {} });
+            }
+          },
+          signal
+        });
+        return { res, deltas, live };
+      } catch (err) {
+        if (err && typeof err === 'object') {
+          try { err.pdlPartialLive = liveEmitted; } catch { /* ignore */ }
+        }
+        throw err;
+      }
     };
 
     for (const pid of order) {
@@ -1744,6 +1765,7 @@
         outcome = await attempt(pid, model);
       } catch (err) {
         if (err && err.name === 'AbortError') throw err;
+        if (err?.pdlPartialLive) throw err;
         if (pid !== providerId) continue;
         primaryErr = err;
         // Retired model id: switch to a live model from the provider list and retry once.
@@ -1754,6 +1776,7 @@
             outcome.res.modelSwitchedFrom = model;
           } catch (retryErr) {
             if (retryErr && retryErr.name === 'AbortError') throw retryErr;
+            if (retryErr?.pdlPartialLive) throw retryErr;
             outcome = null;
           }
         }
@@ -1761,8 +1784,10 @@
       }
       if (!outcome) continue;
       if (!Array.isArray(outcome.res.toolCalls)) outcome.res.toolCalls = [];
-      for (const d of outcome.deltas) {
-        if (onDelta) onDelta(d.delta, d.meta);
+      if (!outcome.live) {
+        for (const d of outcome.deltas) {
+          if (onDelta) onDelta(d.delta, d.meta);
+        }
       }
       return outcome.res;
     }

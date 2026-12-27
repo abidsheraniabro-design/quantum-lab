@@ -585,6 +585,12 @@
     const events = Array.isArray(assistant?.toolEvents) ? assistant.toolEvents : [];
     const last = events[events.length - 1];
     const lastStatus = last?.status || 'pending';
+    const procSteps = Array.isArray(assistant?.processSteps) ? assistant.processSteps : [];
+    const cliToolRunning = [...procSteps].reverse().find((st) => st && st.status === 'running' && /^cli_tool_/.test(st.key || ''));
+    if (cliToolRunning) {
+      const detail = clipAction(cliToolRunning.detail || '', 50);
+      return `${cliToolRunning.label || 'CLI tool'}${detail ? `: ${detail}` : ''}`;
+    }
     const toolRunning = !!last && ['pending', 'requesting', 'running'].includes(lastStatus);
     if (toolRunning) {
       const name = String(last.name || 'tool');
@@ -620,6 +626,16 @@
       return `${last.command ? 'Ran' : `Tool ${name}`}: ${brief}`;
     }
     if (assistant?.text) return 'Writing response…';
+    const cliStage = [...procSteps].reverse().find((st) => st && st.status === 'running' && /^cli_/.test(st.key || ''));
+    if (cliStage) {
+      const detail = clipAction(cliStage.detail || '', 50);
+      return `${cliStage.label || 'CLI'}${detail ? `: ${detail}` : ''}`;
+    }
+    const cliToolDone = [...procSteps].reverse().find((st) => st && /^cli_tool_/.test(st.key || ''));
+    if (cliToolDone) {
+      const detail = clipAction(cliToolDone.detail || '', 50);
+      return `${cliToolDone.label || 'CLI tool'}${detail ? `: ${detail}` : ''}`;
+    }
     return 'Waiting for model…';
   }
 
@@ -664,10 +680,16 @@
     return start && end ? Math.max(0, end - start) : 0;
   }
 
+  function processSignal(message) {
+    const steps = Array.isArray(message?.processSteps) ? message.processSteps : [];
+    return steps.map((st) => `${st.key}:${st.status}:${st.label || ''}:${st.detail || ''}`).join('|');
+  }
+
   function processHtml(message) {
     const steps = Array.isArray(message?.processSteps) ? message.processSteps : [];
     if (!steps.length) return '';
     const busy = !!message.streaming;
+    const open = busy ? message.processCollapsed !== true : message.processOpen === true;
     const total = (() => {
       const start = steps[0]?.at || message?.startedAt || 0;
       const end = message?.durationMs ? (start + message.durationMs) : (busy ? processNow() : (steps[steps.length - 1]?.endedAt || start));
@@ -685,7 +707,7 @@
     const summary = busy
       ? `Process · ${esc(lastRunning?.label || 'Working…')} · ${esc(formatDuration(total || (processNow() - (message?.startedAt || processNow()))))}`
       : `Process · ${steps.some((s)=>s.status==='error') ? 'finished with issues' : 'done'} · ${esc(formatDuration(total || 0))}`;
-    return `<details class="ai-process" data-process ${busy ? '' : ''}>
+    return `<details class="ai-process" data-process data-proc-sig="${esc(processSignal(message))}"${open ? ' open' : ''}>
       <summary><span class="ai-process-dot ${busy ? 'is-live' : ''}"></span><span class="ai-process-summary">${summary}</span><span class="ai-process-caret">▸</span></summary>
       <div class="ai-process-body">${rows}</div>
     </details>`;
@@ -695,12 +717,16 @@
     const session = active();
     const assistant = activeAssistant(session);
     const events = Array.isArray(assistant?.toolEvents) ? assistant.toolEvents : [];
-    const running = events.filter((ev) => ['running', 'pending', 'requesting'].includes(ev?.status || 'pending')).length;
+    const steps = Array.isArray(assistant?.processSteps) ? assistant.processSteps : [];
+    const cliSteps = steps.filter((st) => st && /^cli_/.test(st.key || ''));
+    const running = events.filter((ev) => ['running', 'pending', 'requesting'].includes(ev?.status || 'pending')).length
+      + cliSteps.filter((st) => st.status === 'running' && /^cli_tool_/.test(st.key || '')).length;
+    const cliTools = cliSteps.filter((st) => /^cli_tool_/.test(st.key || '')).length;
     const startedAt = runtime.workingStartedAt || assistant?.startedAt || 0;
     return {
       busy: !!runtime.busy,
       elapsedMs: runtime.busy ? Math.max(0, Date.now() - startedAt) : 0,
-      toolCalls: events.length,
+      toolCalls: events.length + cliTools,
       thoughts: Number(assistant?.thoughts) || 0,
       running,
       lastAction: runtime.busy ? lastActionPreview(assistant) : '',
@@ -1478,6 +1504,23 @@
       node.querySelectorAll('.ai-reason.ai-think').forEach((el) => el.remove());
     }
 
+    // Live process steps (CLI tools, session stages) refresh in place while streaming.
+    try {
+      const oldProc = node.querySelector('.ai-process');
+      if (oldProc && Array.isArray(message.processSteps) && message.processSteps.length) {
+        const sig = processSignal(message);
+        if (oldProc.getAttribute('data-proc-sig') !== sig) {
+          const wrap = document.createElement('div');
+          wrap.innerHTML = processHtml(message);
+          const fresh = wrap.querySelector('.ai-process');
+          if (fresh) {
+            fresh.open = oldProc.open || (message.streaming && message.processCollapsed !== true);
+            oldProc.replaceWith(fresh);
+          }
+        }
+      }
+    } catch { /* process refresh must never break streaming */ }
+
     renderThreadFooter();
     const scroll = $('#aiChatScroll');
     if (scroll) {
@@ -1771,6 +1814,37 @@
     renderComposer();
     startWorkingTimer(assistant);
 
+    const cliToolKeys = new Map();
+    let cliToolSeq = 0;
+    const handleCliProgress = (evt) => {
+      if (!evt || typeof evt !== 'object') return;
+      if (evt.type === 'session') {
+        const label = evt.label || `${providerLabel(target.providerId)} CLI`;
+        const detail = clipAction(String(evt.detail || evt.model || ''), 72);
+        const patch = { label, detail };
+        if (evt.status === 'error') markProcessError(assistant, 'cli_session', patch);
+        else if (evt.status === 'done') markProcessDone(assistant, 'cli_session', patch);
+        else markProcessRunning(assistant, 'cli_session', patch);
+        schedulePaint();
+        return;
+      }
+      if (evt.type === 'tool') {
+        const rawId = String(evt.id || `tool_${++cliToolSeq}`);
+        let key = cliToolKeys.get(rawId);
+        if (!key) {
+          cliToolSeq += 1;
+          key = `cli_tool_${cliToolSeq}`;
+          cliToolKeys.set(rawId, key);
+        }
+        const name = String(evt.name || 'tool');
+        const patch = { label: `Tool: ${name}`, detail: clipAction(String(evt.detail || ''), 72) };
+        if (evt.status === 'error') markProcessError(assistant, key, patch);
+        else if (evt.status === 'done') markProcessDone(assistant, key, patch);
+        else markProcessRunning(assistant, key, patch);
+        schedulePaint();
+      }
+    };
+
     let contextBlock = '';
     try { contextBlock = await buildProjectContext(); } catch { contextBlock = ''; }
     if (runtime.abort.signal.aborted) {
@@ -1810,6 +1884,7 @@
           reasoning: runtime.prefs.reasoning || 'auto',
           thinking: thinkingEnabled,
           signal: runtime.abort.signal,
+          onProgress: handleCliProgress,
           onDelta: (piece, meta = {}) => {
             if (!piece) return;
             // Process expo: first incoming delta means connection is alive.
@@ -3017,7 +3092,20 @@
 
     $('#aiChatLog')?.addEventListener('toggle', (event) => {
       const card = event.target;
-      if (!card || !card.classList || !card.classList.contains('ai-tool-card')) return;
+      if (!card || !card.classList || !card.classList.contains('ai-tool-card')) {
+        const proc = event.target;
+        if (proc && proc.classList && proc.classList.contains('ai-process')) {
+          const msgId = proc.closest?.('.ai-msg')?.dataset?.mid || '';
+          const session = active();
+          const msg = session?.messages?.find?.((m) => m.id === msgId);
+          if (msg) {
+            if (msg.streaming) msg.processCollapsed = !proc.open;
+            else msg.processOpen = !!proc.open;
+            saveSessions();
+          }
+        }
+        return;
+      }
       const evId = card.dataset?.toolId || '';
       const msgId = card.closest?.('.ai-msg')?.dataset?.mid || '';
       if (!evId || !msgId) return;

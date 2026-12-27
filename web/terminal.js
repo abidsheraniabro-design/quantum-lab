@@ -720,6 +720,7 @@
         reject(new Error('Native streaming runner is only available in the Android APK'));
         return;
       }
+      refreshNativeStatus();
       if (!runtime.native.installed) {
         reject(new Error('Install the Linux runtime first'));
         return;
@@ -807,6 +808,7 @@
         reject(new Error('Native argv streaming runner is only available in the Android APK'));
         return;
       }
+      refreshNativeStatus();
       if (!runtime.native.installed) {
         reject(new Error('Install the Linux runtime first'));
         return;
@@ -871,6 +873,7 @@
         reject(new Error('Native argv runner is only available in the Android APK'));
         return;
       }
+      refreshNativeStatus();
       if (!runtime.native.installed) {
         reject(new Error('Install the Linux runtime first'));
         return;
@@ -901,6 +904,7 @@
     return new Promise((resolve, reject) => {
       const client = nativeClient();
       if (!client) { reject(new Error('Native Linux is only available in the Android APK')); return; }
+      refreshNativeStatus();
       if (!runtime.native.installed) { reject(new Error('Install the Linux runtime in the Terminal tab first')); return; }
       const id = 'c' + Date.now().toString(36) + Math.random().toString(36).slice(2, 6);
       const timer = setTimeout(() => {

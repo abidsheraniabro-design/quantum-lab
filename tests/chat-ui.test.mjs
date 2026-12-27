@@ -961,6 +961,51 @@ test('working strip updates elapsed time, tool/thought counters and last action;
   assert.equal(ui.context.PDLChat.workingState().busy, false);
 });
 
+test('CLI progress events populate live process steps, tool counts and last action', async () => {
+  let releaseCli;
+  let enteredCli;
+  const cliReady = new Promise((resolve) => { enteredCli = resolve; });
+  const ui = bootChatUi({
+    target: { providerId: 'claude-cli', model: 'sonnet' },
+    states: { 'claude-cli': { connected: true, models: [{ id: 'sonnet' }] } },
+    streamImpl: async (args) => {
+      args.onProgress?.({ type: 'session', status: 'running', label: 'Claude Code CLI', detail: 'starting · sonnet' });
+      args.onProgress?.({ type: 'tool', id: 'tool-live-1', name: 'Bash', status: 'running', detail: 'ls -la' });
+      enteredCli();
+      await new Promise((resolve) => { releaseCli = resolve; });
+      args.onProgress?.({ type: 'tool', id: 'tool-live-1', name: 'Bash', status: 'done', detail: 'a.js b.js' });
+      args.onProgress?.({ type: 'session', status: 'done', label: 'Claude Code CLI', detail: 'finished' });
+      args.onDelta('Listed files.', {});
+      return { text: 'Listed files.', toolCalls: [], providerId: 'claude-cli', model: 'sonnet' };
+    }
+  });
+  const sendPromise = ui.context.PDLChat.send('List files');
+  await cliReady;
+  await flush(80);
+
+  const strip = ui.elements.get('aiWorkingStrip');
+  assert.equal(strip.hidden, false);
+  assert.match(strip.innerHTML, /1 tool calls/);
+  assert.match(strip.innerHTML, /1 running/);
+  assert.match(strip.innerHTML, /Tool: Bash: ls -la/);
+  const mid = ui.context.PDLChat.workingState();
+  assert.equal(mid.toolCalls, 1);
+  assert.equal(mid.running, 1);
+
+  releaseCli();
+  const res = await sendPromise;
+  assert.equal(res.ok, true);
+  assert.equal(res.text, 'Listed files.');
+  const assistant = ui.context.PDLChat.sessions()[0].messages.find((m) => m.role === 'assistant');
+  assert.ok(assistant.processSteps.some((st) => st.key === 'cli_session'));
+  const toolStep = assistant.processSteps.find((st) => /^cli_tool_/.test(st.key));
+  assert.ok(toolStep);
+  assert.equal(toolStep.label, 'Tool: Bash');
+  assert.equal(toolStep.status, 'done');
+  assert.match(toolStep.detail, /a\.js b\.js/);
+  assert.equal(ui.context.PDLChat.workingState().busy, false);
+});
+
 test('context memory card stays hidden when no summary exists', async () => {
   const ui = bootChatUi();
   await ui.context.PDLChat.send('short chat');
@@ -1033,7 +1078,7 @@ function bootSettings({ native = null, vault = {}, shell = undefined } = {}) {
     crypto: globalThis.crypto,
     document: doc,
     localStorage: createStorage(),
-    navigator: { userAgent: 'QuantumLab/1.8.1', language: 'en-US', onLine: true },
+    navigator: { userAgent: 'QuantumLab/1.8.2', language: 'en-US', onLine: true },
     matchMedia: () => ({ matches: false, addEventListener() {}, addListener() {} }),
     getComputedStyle: () => ({}),
     requestAnimationFrame: () => 0,

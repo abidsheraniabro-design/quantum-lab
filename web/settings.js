@@ -2,7 +2,7 @@
 (() => {
   'use strict';
 
-  const APP_VERSION = '1.8.1';
+  const APP_VERSION = '1.8.2';
   const PREFS_KEY = 'pdl.prefs.v1';
   const NET_LOG_LIMIT = 200;
 
@@ -1495,6 +1495,7 @@
 
   function sectionChangelog() {
     const entries = [
+      ['1.8.2', 'FIX', 'Real CLI install/update, browser sign-in & live CLI chat progress', 'CLI Install/Update now really installs or upgrades inside PRoot, auto-upgrades Node.js to v22.24.0 for modern npm CLIs, and verifies every binary with --version before showing success. Browser/Gmail OAuth flows (Gemini, Codex device auth, Claude, Antigravity) keep stdin open for pasted codes and only mark Ready after token validation; OpenCode needs no login and runs the free deepseek-v4.1-flash-free model. CLI chat now streams live reasoning and tool steps (Tool: name, args/output summaries, session/model stage) in the working strip and process timeline. Removed the CLI API-key prompt.'],
       ['1.8.1', 'FIX', 'Universal transparent app icon (pyramid only)', 'All launcher, adaptive foreground, PWA/favicon and source icon PNGs regenerated from the glass pyramid on a fully transparent background with clean alpha edges. Removed magenta/black/white backdrops and in-app dark logo boxes; pyramid front kept; adaptive background stays transparent.'],
       ['1.8.0', 'NEW', 'Media Studio: image & video generation + 20 providers', 'New Media Studio for real image generation (Pollinations free keyless, Gemini image models, Pollinations Flux key) and video generation (Veo 3.1 Fast / Seedance / Wan via Pollinations key, Veo via Gemini key) with preview, download and recent history. Provider catalog expanded to 20 providers (adds OmniRoute local router and Pollinations AI) alongside 5 CLI harnesses.'],
       ['1.7.7', 'NEW', 'Process Expo & transparent icon', 'Live collapsible process timeline shows waiting/thinking/writing/tool steps with elapsed time (no more blank waits). App icon background made transparent (pyramid kept).'],

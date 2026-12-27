@@ -1,6 +1,6 @@
 # Known limitations
 
-## Current (v1.8.1)
+## Current (v1.8.2)
 
 ### App icons (v1.8.1)
 - All bundled launcher/adaptive-foreground/PWA/source icons are transparent RGBA with the pyramid only (no black/white/magenta backdrop).
@@ -34,5 +34,10 @@
 - Updates are checked via GitHub Releases (public API). In-app install verifies SHA-256 and signing certificate before installing; APK install requires Android package-install permission and a compatible signing key.
 - Automations/reminders are local and run while Quantum Lab is open (or on next check after reopen). Android WebView background execution is limited; there is no guaranteed background service.
 
-### CLI / sign-in
-- CLI install/sign-in flows depend on the on-device Ubuntu/PRoot runtime and network. Real-device install/paste/callback and live CLI reasoning streams are not fully verified.
+### CLI / sign-in (v1.8.2)
+- CLI install/update and browser sign-in depend on the on-device Ubuntu/PRoot runtime, device network and the CLI vendor's OAuth service. Node.js 22.24.0 is downloaded from nodejs.org when the runtime has Node < 20; a blocked network fails honestly with Retry.
+- Verified locally in PRoot: install/version checks, Gemini/Claude/Codex/Agy OAuth URL + paste prompts + failure/status behavior, and OpenCode's no-login free model. Full successful token exchange with real Google/OpenAI/Anthropic accounts was not tested in CI (no real credentials).
+- Agy and Codex `stream-json`/`--json` success event families are parsed defensively (multiple common event/item shapes); exact vendor event names may evolve. Gemini/Claude/OpenCode parsers match observed schemas.
+- Live CLI chat process timeline, working-strip CLI counters, paste-to-stdin and WebView IME/clipboard behavior are verified by headless tests/static checks only, not on a physical phone. If a CLI prints an unexpected auth error not matched by the error detector, the chat surfaces the raw CLI failure and a setup hint rather than guessing success.
+- OpenCode requires no login, so it has no Sign out action; use Uninstall to remove it (and its saved local auth files).
+- Real-device install/update over slow connections, npm registry rate limits, and OEM background killing of long PRoot installs are not phone-tested.

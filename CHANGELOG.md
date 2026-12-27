@@ -1,5 +1,23 @@
 # Changelog
 
+## [1.8.2] — 2026-12-27
+
+### Fixed
+- **CLI Install / Update is real** (`web/harnesses.js`, `web/terminal.js`): install/update runs inside PRoot, upgrades the bundled Node.js to v22.24.0 when older than 20 (modern npm CLIs such as Gemini/Codex/Claude need it), and verifies the installed binary with `--version` before reporting success. The update sheet shows the verified before → after versions; failures show an error + Retry and never open a fake success flow. Native status refresh now runs before stale `runtime.native.installed` guards in `web/terminal.js` so the env never looks unavailable after boot.
+- **No fake "Ready" states** (`web/harnesses.js`, `LinuxManager.java`): Ready requires a verified token/install. Auth readiness validates Gemini `oauth_creds.json` token fields, Claude `claudeAiOauth.accessToken`, Codex `auth.json` tokens/API key, and Antigravity's new `/root/.gemini/antigravity-cli/antigravity-oauth-token` (plus legacy token paths). Installed-only/exit-0/`connected` flags can no longer mark an auth CLI as ready.
+- **Browser sign-in without API-key prompts**: removed the Quick AI Studio Key button from the CLI auth sheet. Gemini opens its OAuth URL with `oauth-personal` settings (merged, not overwriting existing settings), Codex uses device auth (`codex login --device-auth`) with copy-code browser approval, Claude opens browser login, and Antigravity runs `agy login --no-browser`; pasted authorization codes / callback URLs are written to the live process stdin without closing it (`writeStdin`/`keepStdinOpen`). Auth URL/code parsing never runs during install logs.
+- **OpenCode no-login free path**: OpenCode needs no account; it is marked Ready after install verification and uses `opencode/deepseek-v4.1-flash-free` (`DeepSeek V4.1 Flash (free)`).
+- **Sign out / uninstall** remove real credential files (including Agy's new token path) and uninstall the package/binary, verifying the CLI no longer responds.
+
+### Added
+- **Live CLI chat processing** (`web/harnesses.js`, `web/providers.js`, `web/chat.js`): `runPrompt` now requests structured streaming (`gemini --output-format stream-json`, `claude --output-format stream-json --verbose --include-partial-messages`, `codex exec --json`, `opencode run --format json --thinking`, `agy --output-format stream-json`), parses events defensively per CLI, streams text + reasoning deltas live, and emits session/model and tool progress events (tool name, summarized args/output, running/done/error). Auth failures and spawn errors throw explicit setup/auth errors instead of returning fake text.
+- **Visible progress in chat**: the working strip counts CLI tools/running and shows the current CLI step/tool; the process timeline opens live while streaming and updates tool rows in place, keeping tool counts and statuses after completion. Provider streaming uses the harness progress path and keeps buffered/discard failover semantics for HTTP providers.
+- **Tests**: added `tests/cli-live-progress.test.mjs` (live parsers for all 5 CLIs, tool/session progress, auth/spawn failure handling, live provider progress, static wiring) and a CLI-progress chat UI test; `npm test` passes all suites.
+
+### Not phone-tested
+- Full successful OAuth token exchange for Gemini/Claude/Codex/Antigravity (no real credentials in CI; URL, prompt, feedback and failure paths were verified locally in PRoot). Agy/Codex success JSON variants are parsed defensively.
+- Real-device APK install/update, paste-clipboard, WebView IME, and live CLI chat rendering on a physical phone; CI verifies JS static/VM tests and the Gradle Android build only.
+
 ## [1.8.1] — 2026-12-27
 
 ### Fixed

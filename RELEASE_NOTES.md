@@ -1,5 +1,15 @@
 # Release notes
 
+## [1.8.2] — 2026-12-27
+
+- Real CLI Install / Update inside PRoot: auto-upgrades Node.js to v22.24.0 for modern npm CLIs, installs latest package/installer, verifies every binary with `--version`, shows verified before → after versions, and surfaces honest failure with Retry instead of fake success.
+- Authoritative Ready state: only verified tokens count (Gemini oauth_creds, Claude claudeAiOauth.accessToken, Codex auth.json, new Agy antigravity-oauth-token path + legacy paths). Removed the API-key prompt from the CLI sign-in sheet.
+- Smooth browser/Gmail OAuth: Gemini interactive OAuth URL with `oauth-personal` settings, Codex device code (auto-copied) + browser approval, Claude browser login, Antigravity `agy login --no-browser`; pasted code / full callback URL writes to live stdin without closing it; sign-in progress polls native auth state and marks Ready only after verification.
+- OpenCode works with no login on the verified free model `opencode/deepseek-v4.1-flash-free`.
+- Live CLI chat progress: streaming JSON parsing for Gemini/Claude/Codex/OpenCode/Agy with live reasoning + text deltas and tool/session events. Working strip shows CLI tool counts and current tool; process timeline opens live and lists each tool (`Tool: name`, args/output summary, running/done/error).
+- Sign out / uninstall clean real credentials and verify removal.
+- Version bump to 1.8.2; all tests pass. Not phone-tested: full OAuth completions with real accounts and live APK/WebView behavior on a physical device.
+
 ## [1.8.1] — 2026-12-27
 
 - Universal transparent app icon: all Android launcher/round/adaptive-foreground PNGs, PWA icons (including maskable) and source `assets/` PNGs regenerated with only the glass pyramid and a fully transparent background/clean alpha edges. Removed magenta/black/white backdrop and magenta hidden-pixel fringes.

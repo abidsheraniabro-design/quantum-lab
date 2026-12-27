@@ -627,22 +627,17 @@ public final class LinuxManager {
             json.put("git", hasAnyFile(rootfs, "usr/bin/git", "usr/local/bin/git"));
             json.put("gh", hasAnyFile(rootfs, "usr/bin/gh", "usr/local/bin/gh"));
             json.put("ghAuthed", hasNonEmptyFile(rootfs, "root/.config/gh/hosts.yml"));
-            json.put("node", hasAnyFile(rootfs, "usr/bin/node", "usr/local/bin/node"));
-            json.put("python3", hasAnyFile(rootfs, "usr/bin/python3", "usr/local/bin/python3"));
+            json.put("node", hasAnyFile(rootfs, "root/.local/bin/node", "usr/local/bin/node", "usr/bin/node"));
+            json.put("python3", hasAnyFile(rootfs, "usr/local/bin/python3", "usr/bin/python3"));
             json.put("geminiCli", hasAnyFile(rootfs, "usr/local/bin/gemini", "root/.npm-global/bin/gemini", "usr/bin/gemini"));
-            json.put("geminiAuthed", hasNonEmptyFile(rootfs, "root/.gemini/oauth_creds.json")
-                    || hasNonEmptyFile(rootfs, "root/.gemini/google_accounts.json"));
+            json.put("geminiAuthed", hasGeminiAuth(rootfs));
             json.put("codexCli", hasAnyFile(rootfs, "usr/local/bin/codex", "root/.npm-global/bin/codex", "usr/bin/codex"));
-            json.put("codexAuthed", hasNonEmptyFile(rootfs, "root/.codex/auth.json"));
+            json.put("codexAuthed", hasCodexAuth(rootfs));
             json.put("claudeCli", hasAnyFile(rootfs, "usr/local/bin/claude", "root/.npm-global/bin/claude", "root/.local/bin/claude"));
-            json.put("claudeAuthed", hasNonEmptyFile(rootfs, "root/.claude/.credentials.json")
-                    || hasNonEmptyFile(rootfs, "root/.claude.json"));
+            json.put("claudeAuthed", hasClaudeAuth(rootfs));
             json.put("opencodeCli", hasAnyFile(rootfs, "usr/local/bin/opencode", "root/.npm-global/bin/opencode", "root/.opencode/bin/opencode"));
             json.put("agyCli", hasAnyFile(rootfs, "usr/local/bin/agy", "root/.local/bin/agy", "root/.npm-global/bin/agy"));
-            json.put("agyAuthed", hasNonEmptyFile(rootfs, "root/.antigravity/oauth_creds.json")
-                    || hasNonEmptyFile(rootfs, "root/.antigravity/auth.json")
-                    || hasNonEmptyFile(rootfs, "root/.config/agy/auth.json")
-                    || hasNonEmptyFile(rootfs, "root/.agy/auth.json"));
+            json.put("agyAuthed", hasAgyAuth(rootfs));
             json.put("cliAccounts", collectCliAccounts(rootfs));
         } catch (Exception e) {
             try { json.put("error", friendly(e)); } catch (Exception ignored) { }
@@ -675,6 +670,7 @@ public final class LinuxManager {
             if (claudeMeta.length() > 0) out.put("claude-cli", claudeMeta);
 
             JSONObject agyMeta = extractDisplayAccount(
+                    readSafeJsonFile(new File(rootfs, "root/.gemini/antigravity-cli/antigravity-oauth-token")),
                     readSafeJsonFile(new File(rootfs, "root/.antigravity/auth.json")),
                     readSafeJsonFile(new File(rootfs, "root/.antigravity/oauth_creds.json")),
                     readSafeJsonFile(new File(rootfs, "root/.config/agy/auth.json")),
@@ -773,6 +769,110 @@ public final class LinuxManager {
     private static boolean hasNonEmptyFile(File rootfs, String relPath) {
         File f = new File(rootfs, relPath);
         return f.isFile() && f.length() > 2;
+    }
+
+    private static String readSmallTextFile(File file, int maxBytes) {
+        if (file == null || !file.isFile() || file.length() <= 0 || file.length() > maxBytes) return "";
+        try (FileInputStream in = new FileInputStream(file)) {
+            byte[] buf = new byte[(int) file.length()];
+            int total = 0;
+            while (total < buf.length) {
+                int r = in.read(buf, total, buf.length - total);
+                if (r < 0) break;
+                total += r;
+            }
+            return new String(buf, 0, total, "UTF-8").trim();
+        } catch (Exception ignored) {
+            return "";
+        }
+    }
+
+    private static JSONObject parseJsonText(String text) {
+        if (text == null) return null;
+        String trimmed = text.trim();
+        if (!trimmed.startsWith("{") || trimmed.length() > 256 * 1024) return null;
+        try {
+            return new JSONObject(trimmed);
+        } catch (Exception ignored) {
+            return null;
+        }
+    }
+
+    private static boolean isUsableToken(String value) {
+        if (value == null) return false;
+        String clean = value.trim();
+        if (clean.length() < 8) return false;
+        if ("null".equalsIgnoreCase(clean) || "undefined".equalsIgnoreCase(clean)) return false;
+        return true;
+    }
+
+    private static boolean hasAnyJsonToken(JSONObject obj, String... keys) {
+        if (obj == null) return false;
+        for (String key : keys) {
+            if (obj.has(key) && isUsableToken(obj.optString(key, ""))) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasGeminiAuth(File rootfs) {
+        JSONObject creds = readSafeJsonFile(new File(rootfs, "root/.gemini/oauth_creds.json"));
+        if (creds == null) return false;
+        // google_accounts.json alone is only an account cache, never proof of a live token.
+        return hasAnyJsonToken(creds, "access_token", "refresh_token");
+    }
+
+    private static boolean hasCodexAuth(File rootfs) {
+        JSONObject auth = readSafeJsonFile(new File(rootfs, "root/.codex/auth.json"));
+        if (auth == null) return false;
+        if (hasAnyJsonToken(auth, "OPENAI_API_KEY", "api_key", "access_token", "id_token")) return true;
+        JSONObject tokens = auth.optJSONObject("tokens");
+        return hasAnyJsonToken(tokens, "access_token", "id_token", "refresh_token");
+    }
+
+    private static boolean hasClaudeAuth(File rootfs) {
+        JSONObject creds = readSafeJsonFile(new File(rootfs, "root/.claude/.credentials.json"));
+        if (creds == null) return false;
+        JSONObject oauth = creds.optJSONObject("claudeAiOauth");
+        if (oauth == null) return false;
+        return isUsableToken(oauth.optString("accessToken", ""));
+    }
+
+    private static boolean hasAnyJsonTokenDeep(JSONObject obj, String... keys) {
+        if (obj == null) return false;
+        if (hasAnyJsonToken(obj, keys)) return true;
+        Iterator<String> it = obj.keys();
+        while (it.hasNext()) {
+            Object value = obj.opt(it.next());
+            if (value instanceof JSONObject && hasAnyJsonTokenDeep((JSONObject) value, keys)) return true;
+        }
+        return false;
+    }
+
+    private static boolean hasAgyAuth(File rootfs) {
+        String tokenText = readSmallTextFile(new File(rootfs, "root/.gemini/antigravity-cli/antigravity-oauth-token"), 128 * 1024);
+        if (!tokenText.isEmpty()) {
+            if (tokenText.startsWith("{")) {
+                JSONObject tokenJson = parseJsonText(tokenText);
+                if (hasAnyJsonTokenDeep(tokenJson, "access_token", "refresh_token", "id_token", "token", "accessToken", "refreshToken")) {
+                    return true;
+                }
+            } else if (tokenText.length() >= 20 && !tokenText.startsWith("Error") && !tokenText.contains("\"error\"")) {
+                return true;
+            }
+        }
+        String[] legacy = new String[] {
+                "root/.antigravity/oauth_creds.json",
+                "root/.antigravity/auth.json",
+                "root/.config/agy/auth.json",
+                "root/.agy/auth.json"
+        };
+        for (String rel : legacy) {
+            JSONObject src = readSafeJsonFile(new File(rootfs, rel));
+            if (hasAnyJsonToken(src, "access_token", "refresh_token", "id_token", "token", "accessToken", "refreshToken", "apiKey", "api_key")) {
+                return true;
+            }
+        }
+        return false;
     }
 
     public void cancelCommand(String requestId) {
