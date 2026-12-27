@@ -111,15 +111,46 @@ test('web/terminal.js refits on visualViewport resize (mobile keyboard)', () => 
   includes(terminal, "window.addEventListener('resize', () => fitNow())");
 });
 
-test('version strings are 1.8.0', () => {
+test('version strings are 1.8.1', () => {
   const pkg = JSON.parse(text('package.json'));
-  assert.equal(pkg.version, '1.8.0');
-  includes(text('android/app/build.gradle'), "versionName '1.8.0'");
-  includes(text('web/app.js'), "const APP_VERSION = '1.8.0'");
-  includes(text('web/settings.js'), "const APP_VERSION = '1.8.0'");
-  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.8.0'");
-  includes(text('web/index.html'), 'v1.8.0');
+  assert.equal(pkg.version, '1.8.1');
+  includes(text('android/app/build.gradle'), "versionName '1.8.1'");
+  includes(text('web/app.js'), "const APP_VERSION = '1.8.1'");
+  includes(text('web/settings.js'), "const APP_VERSION = '1.8.1'");
+  includes(text('web/sw.js'), "const CACHE = 'ql-shell-v1.8.1'");
+  includes(text('web/index.html'), 'v1.8.1');
   includes(pkg.scripts.test, 'mobile-optimization.test.mjs');
+});
+
+test('app, PWA and source icons are transparent RGBA with no background layers', () => {
+  const files = [
+    'android/app/src/main/res/mipmap-mdpi/ic_launcher.png',
+    'android/app/src/main/res/mipmap-hdpi/ic_launcher.png',
+    'android/app/src/main/res/mipmap-xhdpi/ic_launcher.png',
+    'android/app/src/main/res/mipmap-xxhdpi/ic_launcher.png',
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher.png',
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_round.png',
+    'android/app/src/main/res/mipmap-xxxhdpi/ic_launcher_foreground.png',
+    'web/icons/icon-192.png',
+    'web/icons/icon-512.png',
+    'web/icons/icon-maskable-512.png',
+    'assets/quantum-lab-glass-pyramid.png',
+    'assets/quantum-lab-glass-pyramid-512.png',
+    'assets/quantum-lab-glass-icon.png',
+    'assets/quantum-lab-icon.png'
+  ];
+  for (const file of files) {
+    const buf = readFileSync(join(root, file));
+    assert.equal(buf.subarray(0, 8).toString('hex'), '89504e470d0a1a0a', `${file} is a PNG`);
+    assert.equal(buf[25], 6, `${file} must be RGBA (transparent-capable)`);
+  }
+  const svg = text('assets/quantum-lab-glass-pyramid.svg');
+  assert.ok(!svg.includes('<rect width="1024" height="1024" fill="url(#bgMagenta)"/>'), 'icon SVG has no background rect');
+  const css = text('web/styles.css');
+  const brand = css.slice(css.indexOf('.brand-mark {'), css.indexOf('.brand-sub'));
+  assert.ok(brand.includes('background: transparent'), 'brand mark container is transparent');
+  const empty = css.slice(css.indexOf('.ql-empty-icon {'), css.indexOf('.ai-quick-setup'));
+  assert.ok(empty.includes('background: transparent'), 'empty-state icon container is transparent');
 });
 
 test('MobileOptimizationService stopWork uses startService (never startForegroundService) for ACTION_STOP on Android O+', () => {
@@ -290,7 +321,7 @@ test('keyboard-open hides bottom dock and terminal toolbar on focus/visualViewpo
     setTimeout,
     clearTimeout,
     requestAnimationFrame: (fn) => { fn(); return 1; },
-    navigator: { userAgent: 'QuantumLab/1.8.0' },
+    navigator: { userAgent: 'QuantumLab/1.8.1' },
     location: { hash: '#ai', protocol: 'https:' },
     history: { replaceState: () => {} },
     localStorage: { getItem: () => null, setItem: () => {}, clear: () => {} },

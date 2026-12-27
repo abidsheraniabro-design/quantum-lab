@@ -1,6 +1,10 @@
 # Known limitations
 
-## Current (v1.8.0)
+## Current (v1.8.1)
+
+### App icons (v1.8.1)
+- All bundled launcher/adaptive-foreground/PWA/source icons are transparent RGBA with the pyramid only (no black/white/magenta backdrop).
+- Some OEM launchers may cache the old icon or draw their own legacy-icon backplate; clear launcher cache/reinstall to refresh. Real-device launcher icon rendering is not phone-tested.
 
 ### Media Studio (v1.8.0)
 - Image generation: Pollinations free keyless endpoint works without an API key but is rate-limited (~1 request / 45s per IP) and quality is best around moderate sizes; Gemini image models and Pollinations Flux require your own saved key.

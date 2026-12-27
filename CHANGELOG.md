@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.8.1] — 2026-12-27
+
+### Fixed
+- **Universal transparent app icon (pyramid only)** — regenerated all launcher/PWA/source icons from the glass pyramid SVG without background/glow/shadow layers: Android `mipmap-*` `ic_launcher.png`, `ic_launcher_round.png`, `ic_launcher_foreground.png`, `web/icons/icon-192.png`, `icon-512.png`, `icon-maskable-512.png` (previously opaque magenta), and `assets/*.png` are now clean transparent RGBA with no black/white/magenta backdrop and no hidden color fringes in transparent pixels.
+- **In-app logo backgrounds removed** — `web/styles.css` `.brand-mark`, `.ql-empty-icon`, settings hero/about image wrappers now use transparent backgrounds/no border/no shadow so the pyramid floats cleanly in dark and light themes.
+- Adaptive icon background stays `#00000000`; `assets/quantum-lab-glass-pyramid.svg` no longer contains the magenta background rect, ambient glow ellipses or drop shadow.
+
+### Tests
+- `npm test` (166 tests) remains green; version bumped across package/gradle/web/tests.
+
+### Not verified
+- Launcher icon cache refresh on physical OEM launchers (may need reinstall/clear launcher cache).
+
 ## [1.8.0] — 2026-12-26
 
 ### Added

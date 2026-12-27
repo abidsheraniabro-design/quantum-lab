@@ -2,9 +2,15 @@
 
 An AI-powered software development laboratory for Android — streaming AI chat, projects, four collaborating AI agents, mobile CodeMirror IDE, a real on-device Linux terminal, GitHub Git Data sync, Project Doctor, API & SQL studios, website deployment, and real Gradle APK builds, designed to run on $0 free infrastructure.
 
-## Current status (v1.8.0)
+## Current status (v1.8.1)
 
-> v1.8.0 is the current release target on `main`: adds Media Studio for real image and video generation, and expands the provider catalog to 20 providers + 5 CLI harnesses (adds OmniRoute local router and Pollinations AI). v1.7.7 added live Process Expo and the transparent app icon; v1.7.5 added global+project memory, update UX, agent tools (git/web_fetch/plan_todo), and local automations/reminders. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+> v1.8.1 is the current release target on `main`: universal transparent app/PWA icons (pyramid only, no black/white/magenta backdrops or logo boxes). v1.8.0 added Media Studio for real image and video generation, and expanded the provider catalog to 20 providers + 5 CLI harnesses (adds OmniRoute local router and Pollinations AI). v1.7.7 added live Process Expo and the transparent app icon; v1.7.5 added global+project memory, update UX, agent tools (git/web_fetch/plan_todo), and local automations/reminders. The rolling `apk-latest` release always carries the newest signed APK; semver releases are published as their APKs finish building. This section records what is implemented and verified in the repo and tests, not a phone-tested release claim.
+
+### Universal transparent icons (v1.8.1)
+
+- **Launcher/PWA/source icons**: regenerated from `assets/quantum-lab-glass-pyramid.svg` with the background, glow layers and drop shadow removed — every Android `mipmap-*` `ic_launcher.png`, `ic_launcher_round.png`, `ic_launcher_foreground.png`, all `web/icons/` PNGs (including `icon-maskable-512.png`) and `assets/` PNGs are now clean transparent RGBA with only the glass pyramid front (no black/white/magenta box).
+- **In-app icon containers**: `.brand-mark`, `.ql-empty-icon` and settings logo wrappers in `web/styles.css` no longer paint a dark backdrop/border/shadow, so the pyramid stays transparent in dark and light themes. Adaptive icon background remains `#00000000`.
+- **Not phone-tested**: launcher icon caching on specific OEM launchers (clear launcher cache or reinstall the APK if an old icon is cached).
 
 ### Media Studio & 20-provider catalog (v1.8.0)
 

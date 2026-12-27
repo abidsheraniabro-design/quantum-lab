@@ -113,11 +113,11 @@ a { color: inherit; text-decoration: none; }
 .brand-mark {
   width: 38px; height: 38px; flex: none; border-radius: 12px; overflow: hidden;
   display: grid; place-items: center;
-  background: #040202;
-  border: 1px solid rgba(255, 196, 79, 0.32);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 6px 18px rgba(0, 0, 0, 0.45);
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
 }
-.brand-logo { width: 100%; height: 100%; object-fit: cover; display: block; border-radius: inherit; }
+.brand-logo { width: 100%; height: 100%; object-fit: contain; display: block; border-radius: inherit; }
 .brand-mark span { font-family: var(--mono); font-size: 13px; font-weight: 700; color: var(--accent); letter-spacing: -1px; }
 .brand-text { min-width: 0; }
 .brand-name { font-size: 14.5px; font-weight: 680; letter-spacing: -0.2px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
@@ -901,11 +901,11 @@ html.theme-light .ai-composer-dock .ai-composer {
   border-radius: 16px;
   overflow: hidden;
   padding: 0;
-  background: #040202;
-  border: 1px solid rgba(255, 196, 79, 0.32);
-  box-shadow: 0 10px 26px rgba(255, 80, 40, 0.16);
+  background: transparent;
+  border: 1px solid transparent;
+  box-shadow: none;
 }
-.ql-empty-icon img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.ql-empty-icon img { width: 100%; height: 100%; object-fit: contain; display: block; }
 
 .ai-quick-setup {
   display: flex;
@@ -1361,7 +1361,7 @@ body.is-chat-mode .ai-top-controls { display: none; }
   display: flex; align-items: center; gap: 13px; padding: 14px;
   background: var(--surface-2); border: 1px solid var(--line); border-radius: 18px; margin-bottom: 18px;
 }
-.settings-hero img { width: 46px; height: 46px; border-radius: 12px; box-shadow: 0 8px 22px -10px rgba(61, 220, 151, 0.7); }
+.settings-hero img { width: 46px; height: 46px; border-radius: 12px; background: transparent; box-shadow: none; }
 .settings-hero h2 { margin: 0; font-size: 15.5px; }
 .settings-hero p { margin: 3px 0 0; font-size: 11px; color: var(--muted); }
 .settings-hero-badge { display: inline-block; margin-top: 6px; font-family: var(--mono); font-size: 9px; color: var(--accent); background: var(--accent-soft); border: 1px solid rgba(61, 220, 151, 0.25); border-radius: 99px; padding: 2px 7px; }
@@ -1483,7 +1483,7 @@ button.settings-row:active { background: rgba(255, 255, 255, 0.035); }
 .set-nettime { text-align: right; color: var(--muted); }
 
 .set-about-hero { display: flex; align-items: center; gap: 11px; margin-bottom: 10px; }
-.set-about-hero img { width: 48px; height: 48px; border-radius: 12px; }
+.set-about-hero img { width: 48px; height: 48px; border-radius: 12px; background: transparent; }
 .set-about-hero h2 { margin: 0; font-size: 15px; }
 .set-about-hero p { margin: 3px 0 0; font-size: 10.8px; color: var(--muted); }
 

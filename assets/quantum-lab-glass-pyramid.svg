@@ -1,10 +1,5 @@
 <svg xmlns="http://www.w3.org/2000/svg" width="1024" height="1024" viewBox="0 0 1024 1024">
 <defs>
-    <linearGradient id="bgMagenta" x1="0" y1="0" x2="0.6" y2="1">
-      <stop offset="0%" stop-color="#ff1fd0"/>
-      <stop offset="45%" stop-color="#fb00c6"/>
-      <stop offset="100%" stop-color="#e000ae"/>
-    </linearGradient>
 
     <linearGradient id="tileGrad" x1="0.2" y1="0" x2="0.8" y2="1">
       <stop offset="0%" stop-color="#071228"/>
@@ -199,12 +194,7 @@
       <path d="M512 100 L944 890 L80 890 Z"/>
     </clipPath>
   </defs>
-  <rect width="1024" height="1024" fill="url(#bgMagenta)"/>
-  <ellipse cx="512" cy="470" rx="460" ry="430" fill="#ff2ad0" opacity="0.16" filter="url(#soft)"/>
-  <ellipse cx="512" cy="902" rx="360" ry="26" fill="#ffb347" opacity="0.20" filter="url(#soft)"/>
 
-  <!-- pyramid drop shadow -->
-  <path d="M512 100 L944 890 L80 890 Z" transform="translate(0,18)" fill="#2a0024" opacity="0.55" filter="url(#soft)"/>
 
   <g clip-path="url(#pyrClip)">
     <path d="M512 100 L944 890 L80 890 Z" fill="#03060d"/>

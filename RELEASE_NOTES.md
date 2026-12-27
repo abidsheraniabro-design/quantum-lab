@@ -1,5 +1,13 @@
 # Release notes
 
+## [1.8.1] — 2026-12-27
+
+- Universal transparent app icon: all Android launcher/round/adaptive-foreground PNGs, PWA icons (including maskable) and source `assets/` PNGs regenerated with only the glass pyramid and a fully transparent background/clean alpha edges. Removed magenta/black/white backdrop and magenta hidden-pixel fringes.
+- Removed in-app dark logo boxes (`.brand-mark`, `.ql-empty-icon`, settings logo wrappers) so the pyramid is transparent in both dark and light themes.
+- Adaptive icon background remains transparent (`#00000000`); source pyramid SVG cleaned (no background/glow/shadow layers).
+- Version bump to 1.8.1; tests pass.
+- Not phone-tested: OEM launcher icon cache refresh (clear launcher cache or reinstall if old icon persists).
+
 ## [1.8.0] — 2026-12-26
 
 - Media Studio: real image generation via Pollinations free keyless endpoint, Gemini image models (saved Gemini key), and Pollinations Flux (Pollinations key); real video generation via Pollinations video models (Veo 3.1 Fast, Seedance 2.0 Fast, Wan 3.0; Pollinations key) and Gemini Veo 3.1 Fast (saved Gemini key) with async job progress, preview, download, and recent history.
